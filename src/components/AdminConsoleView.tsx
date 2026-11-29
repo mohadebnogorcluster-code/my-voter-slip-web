@@ -39,6 +39,7 @@ import {
 import {
   parseSerialInteger,
   parseVoterCsvText,
+  sanitizeCsvText,
   SAMPLE_VOTER_CSV_CONTENT,
   type ParsedVoterImportRow,
 } from '../utils/csvVoterParser';
@@ -53,8 +54,11 @@ interface AdminConsoleViewProps {
 }
 
 interface RawVoterImportRow {
+  voterSerial?: string | number;
   serialNo?: string | number;
+  centerIndex?: number;
   serialNumeric?: number;
+  ward?: string;
   name?: string;
   voterNo?: string;
   fatherName?: string;
@@ -357,7 +361,7 @@ export function AdminConsoleView({
       }
 
       const cleanStr = (val: unknown, maxLen: number): string =>
-        val === null || val === undefined ? '' : String(val).trim().slice(0, maxLen);
+        sanitizeCsvText(val).slice(0, maxLen);
 
       const safeDivision = cleanStr(division, 100);
       const safeDistrict = cleanStr(district, 100);
@@ -389,8 +393,13 @@ export function AdminConsoleView({
       const voterCreatedTimestamp = serverTimestamp();
 
       const voterPayloads = parsedRows.map((row, idx) => {
-        const serialStr = cleanStr(row.serialNo ?? idx + 1, 40) || String(idx + 1);
-        const serialNum = parseSerialInteger(serialStr, idx + 1);
+        const centerIndex = idx + 1;
+        // Preserve exact voterSerial from "ভোটার ক্রমিক" column; never overwrite with centerIndex
+        const rawVoterSerial = cleanStr(row.voterSerial ?? row.serialNo, 40);
+        const serialStr = rawVoterSerial || String(centerIndex);
+        const serialNum = parseSerialInteger(rawVoterSerial, centerIndex);
+        const rowWard = cleanStr(row.ward, 30) || safeWard;
+        const rowVotingCenter = cleanStr(row.votingCenter, 200) || safeCenterName;
 
         const genderStr = cleanStr(row.gender, 40);
         const gLower = genderStr.toLowerCase();
@@ -406,8 +415,11 @@ export function AdminConsoleView({
           district: safeDistrict,
           upazila: safeUpazila,
           union: safeUnion,
-          ward: safeWard,
+          ward: rowWard,
           centerName: safeCenterName,
+          votingCenter: rowVotingCenter,
+          voterSerial: rawVoterSerial,
+          centerIndex,
           serialNo: serialStr,
           serialNumeric: serialNum,
           name: cleanStr(row.name, 200),
@@ -420,11 +432,6 @@ export function AdminConsoleView({
           occupation: cleanStr(row.occupation, 120),
           createdAt: voterCreatedTimestamp,
         };
-
-        const rowVotingCenter = cleanStr(row.votingCenter, 200);
-        if (rowVotingCenter) {
-          voterDoc.votingCenter = rowVotingCenter;
-        }
 
         const rowVoterArea = cleanStr(row.voterArea, 180);
         if (rowVoterArea) {
@@ -830,7 +837,7 @@ export function AdminConsoleView({
                         : 'কম্পিউটার বা মোবাইল থেকে CSV ফাইল বেছে নিতে এখানে ক্লিক করুন'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      কলাম: serialNo, name, voterNo, fatherName, motherName, gender, dateOfBirth, address, occupation (বাংলা বা ইংরেজি হেডার সমর্থিত)
+                      ১৩টি বাংলা কলাম: ভোট কেন্দ্র, লিঙ্গ, ওয়ার্ড, ভোটার ক্রমিক, ভোটার নাম, ভোটার নম্বর, পিতার নাম, মাতার নাম, জন্ম তারিখ, ঠিকানা, পেশা, ভোটার এলাকা, ভোটার এলাকা কোড
                     </div>
                     <input
                       type="file"
@@ -848,7 +855,7 @@ export function AdminConsoleView({
                       <div className="text-[11px] text-emerald-900 space-y-0.5">
                         {parsedCsvRows.slice(0, 3).map((row, idx) => (
                           <div key={idx} className="truncate">
-                            #{row.serialNo} · {row.name} · {row.voterNo} · {row.gender || '—'}
+                            ক্রমিক: {row.voterSerial || row.centerIndex} · {row.name} · {row.voterNo} · {row.gender || '—'}
                           </div>
                         ))}
                         {parsedCsvRows.length > 3 && (
@@ -863,14 +870,14 @@ export function AdminConsoleView({
               ) : (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ভোটার তালিকা JSON (ফিল্ডসমূহ: serialNo, name, voterNo, fatherName, motherName, gender, dateOfBirth, address, occupation)
+                    ভোটার তালিকা JSON (ফিল্ডসমূহ: voterSerial, name, voterNo, fatherName, motherName, gender, dateOfBirth, address, occupation, votingCenter, voterArea, voterAreaCode)
                   </label>
                   <textarea
                     rows={5}
                     required={importMode === 'json'}
                     value={impJsonText}
                     onChange={(e) => setImpJsonText(e.target.value)}
-                    placeholder='[{"serialNo":"0001","name":"মোঃ রহিম মিয়া","voterNo":"1234567890123","fatherName":"...","motherName":"...","gender":"পুরুষ","dateOfBirth":"01/01/1985","address":"...","occupation":"কৃষি"}]'
+                    placeholder='[{"voterSerial":"০০১","name":"মোঃ রহিম মিয়া","voterNo":"1234567890123","fatherName":"...","motherName":"...","gender":"পুরুষ","dateOfBirth":"01/01/1985","address":"...","occupation":"কৃষি"}]'
                     className="w-full p-3 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>

@@ -16,7 +16,6 @@ import {
   copyPngBlobToClipboard,
   downloadBlob,
 } from '../utils/slipCapture';
-import { toBanglaDigits } from '../utils/slipHelpers';
 import { VoterSlipCard } from './VoterSlipCard';
 
 interface ShareColorSlipModalProps {
@@ -73,7 +72,8 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
 
   if (!voter) return null;
 
-  const fileName = `voter-slip-${voter.serialNo || voter.voterNo || 'color'}.png`;
+  const serialDisplay = voter.voterSerial?.trim() || voter.serialNo;
+  const fileName = `voter-slip-${serialDisplay || voter.voterNo || 'color'}.png`;
   const shareText = buildSlipShareText(voter, config);
   const encodedText = encodeURIComponent(shareText);
   const pageUrl = typeof window !== 'undefined' ? window.location.href : '';
@@ -202,7 +202,7 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
                 রঙিন ভোটার স্লিপ শেয়ার (১টি স্লিপ)
               </h2>
               <p className="text-xs text-slate-500">
-                {voter.name} · ক্রমিক {toBanglaDigits(voter.serialNo)} — একসাথে ১টি রঙিন ছবি শেয়ার ও ডাউনলোডের জন্য প্রস্তুত
+                {voter.name} · ভোটার ক্রমিক নম্বর {serialDisplay || '—'} — একসাথে ১টি রঙিন ছবি শেয়ার ও ডাউনলোডের জন্য প্রস্তুত
               </p>
             </div>
           </div>

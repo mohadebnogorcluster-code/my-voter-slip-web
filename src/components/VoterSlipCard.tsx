@@ -31,7 +31,7 @@ export function VoterSlipCard({
     : 'নির্বাচিত প্রতীকে';
   const footerText = config.footerNote.trim() || 'মূল্যবান ভোট ও দোয়া চাই';
 
-  const serialText = toBanglaDigits(voter.serialNo) || '—';
+  const serialText = voter.voterSerial?.trim() || voter.serialNo?.trim() || '—';
   const voterNoText = toBanglaDigits(voter.voterNo) || '—';
   const wardText = toBanglaDigits(voter.ward) || '—';
   const areaCodeText = voter.voterAreaCode ? toBanglaDigits(voter.voterAreaCode) : '—';
@@ -97,7 +97,7 @@ export function VoterSlipCard({
               monochrome ? 'font-extrabold text-[1.06em]' : 'font-bold'
             }`}
           >
-            ভোট কেন্দ্র: {voter.centerName || '—'} | ভোটার এলাকা কোড: {areaCodeText}
+            ভোট কেন্দ্র: {voter.votingCenter?.trim() || voter.centerName || '—'} | ভোটার এলাকা কোড: {areaCodeText}
           </div>
         </div>
 
@@ -124,7 +124,7 @@ export function VoterSlipCard({
                 monochrome ? 'text-black' : 'text-white'
               }`}
             >
-              ভোটারের ক্রমিক নং
+              ভোটার ক্রমিক নম্বর
             </div>
             <div className="flex items-center justify-center gap-2 mt-0.5">
               <span

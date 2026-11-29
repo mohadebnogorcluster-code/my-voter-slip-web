@@ -227,7 +227,7 @@ export function SeatPlanManager({
             ? await fetchCenterVoters(oldCenter)
             : centerVoters;
         const toClear = oldCenterVoters.filter((v) => {
-          const sn = v.serialNumeric || parseSerialNumber(v.serialNo);
+          const sn = v.serialNumeric || parseSerialNumber(v.voterSerial || v.serialNo);
           return (
             sn >= editingPlan.startSerial &&
             sn <= editingPlan.endSerial &&
@@ -248,7 +248,7 @@ export function SeatPlanManager({
 
       // Match voters by area code / center, gender, and serial range
       const matchedVoters = centerVoters.filter((v) => {
-        const sn = v.serialNumeric || parseSerialNumber(v.serialNo);
+        const sn = v.serialNumeric || parseSerialNumber(v.voterSerial || v.serialNo);
         return (
           sn >= minSerial &&
           sn <= maxSerial &&
@@ -338,7 +338,7 @@ export function SeatPlanManager({
       if (center) {
         const centerVoters = await fetchCenterVoters(center);
         const matched = centerVoters.filter((v) => {
-          const sn = v.serialNumeric || parseSerialNumber(v.serialNo);
+          const sn = v.serialNumeric || parseSerialNumber(v.voterSerial || v.serialNo);
           return (
             sn >= plan.startSerial &&
             sn <= plan.endSerial &&

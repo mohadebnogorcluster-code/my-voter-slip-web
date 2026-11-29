@@ -144,9 +144,9 @@ export function buildSlipShareText(voter: VoterRecord, config: SlipPrintConfig):
   const lines = [
     config.electionNameYear.trim() || 'ভোটার স্লিপ',
     `ভোটারের নাম: ${voter.name}`,
-    `ক্রমিক নং: ${toBanglaDigits(voter.serialNo)} | লিঙ্গ: ${formatGenderBangla(voter.gender)}`,
+    `ভোটার ক্রমিক নম্বর: ${voter.voterSerial?.trim() || voter.serialNo || '—'} | লিঙ্গ: ${formatGenderBangla(voter.gender)}`,
     `ভোটার নম্বর: ${toBanglaDigits(voter.voterNo)}`,
-    `ভোট কেন্দ্র: ${voter.centerName}`,
+    `ভোট কেন্দ্র: ${voter.votingCenter?.trim() || voter.centerName}`,
     voter.buildingName?.trim()
       ? `ভবন: ${voter.buildingName.trim()}${
           voter.roomNumber?.trim() ? ` | কক্ষ নং: ${toBanglaDigits(voter.roomNumber.trim())}` : ''

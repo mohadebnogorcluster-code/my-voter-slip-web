@@ -50,7 +50,16 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
     const q = normalizeSearchText(searchQuery);
     if (!q) return PERMANENT_DEMO_VOTERS;
     return PERMANENT_DEMO_VOTERS.filter((v) =>
-      [v.name, v.serialNo, v.voterNo, v.fatherName, v.motherName, v.address, v.gender]
+      [
+        v.name,
+        v.voterSerial,
+        v.serialNo,
+        v.voterNo,
+        v.fatherName,
+        v.motherName,
+        v.address,
+        v.gender,
+      ]
         .map(normalizeSearchText)
         .join(' ')
         .includes(q)
@@ -237,7 +246,7 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/60 text-xs font-semibold text-slate-700">
                   <th className="py-2 px-3 w-10">স্লিপ</th>
-                  <th className="py-2 px-3">ক্রমিক</th>
+                  <th className="py-2 px-3">ভোটার ক্রমিক</th>
                   <th className="py-2 px-3">ভোটারের নাম</th>
                   <th className="py-2 px-3">ভোটার নম্বর</th>
                   <th className="py-2 px-3">পিতা / মাতা</th>
@@ -275,7 +284,7 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
                         </button>
                       </td>
                       <td className="py-2.5 px-3 font-mono tabular-nums font-semibold text-slate-800 whitespace-nowrap">
-                        {voter.serialNo}
+                        {voter.voterSerial || voter.serialNo}
                       </td>
                       <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
                         {voter.name}

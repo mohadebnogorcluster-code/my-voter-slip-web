@@ -403,11 +403,15 @@ export function VoterSearchWorkspace({
       const haystack = [
         v.name,
         v.voterNo,
+        v.voterSerial,
         v.serialNo,
         v.fatherName,
         v.motherName,
         v.address,
         v.dateOfBirth,
+        v.votingCenter,
+        v.voterArea,
+        v.voterAreaCode,
       ]
         .map(normalizeSearchText)
         .join(' ');
@@ -807,7 +811,7 @@ export function VoterSearchWorkspace({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
                     <th className="py-2.5 px-4 w-10">তালিকা</th>
-                    <th className="py-2.5 px-3">ক্রমিক নং</th>
+                    <th className="py-2.5 px-3">ভোটার ক্রমিক</th>
                     <th className="py-2.5 px-3">ভোটার নম্বর</th>
                     <th className="py-2.5 px-3">ভোটারের নাম</th>
                     <th className="py-2.5 px-3">পিতা / মাতা</th>
@@ -850,7 +854,7 @@ export function VoterSearchWorkspace({
                           </button>
                         </td>
                         <td className="py-2.5 px-3 font-mono tabular-nums font-medium text-slate-700 whitespace-nowrap">
-                          {voter.serialNo}
+                          {voter.voterSerial?.trim() || voter.serialNo || '—'}
                         </td>
                         <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {voter.voterNo}

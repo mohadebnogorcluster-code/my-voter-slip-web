@@ -440,7 +440,7 @@ export function A4PrintStudio({
                   <div className="min-w-0">
                     <div className="font-medium text-slate-900 truncate">
                       <span className="font-mono tabular-nums text-slate-500 mr-1.5">
-                        #{v.serialNo}
+                        #{v.voterSerial || v.serialNo}
                       </span>
                       {v.name}
                     </div>

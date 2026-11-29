@@ -41,7 +41,11 @@ export interface VoterRecord {
   union: string;
   ward: string;
   centerName: string;
+  votingCenter?: string;
+  voterArea?: string;
   voterAreaCode?: string;
+  voterSerial?: string;
+  centerIndex?: number;
   serialNo: string;
   serialNumeric: number;
   name: string;

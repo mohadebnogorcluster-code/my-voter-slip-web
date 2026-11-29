@@ -1,23 +1,61 @@
 import { banglaToEnglishDigits } from './slipHelpers';
 
 export interface ParsedVoterImportRow {
-  serialNo: string;
+  votingCenter: string;
+  gender: string;
+  ward: string;
+  voterSerial: string;
+  centerIndex: number;
   serialNumeric: number;
   name: string;
   voterNo: string;
   fatherName: string;
   motherName: string;
-  gender: string;
   dateOfBirth: string;
   address: string;
   occupation: string;
-  votingCenter: string;
   voterArea: string;
   voterAreaCode: string;
 }
 
-const HEADER_ALIASES: Record<keyof Omit<ParsedVoterImportRow, 'serialNumeric'>, string[]> = {
-  serialNo: [
+type CsvMappedField = keyof Omit<
+  ParsedVoterImportRow,
+  'centerIndex' | 'serialNumeric'
+>;
+
+/**
+ * Strips invisible Unicode characters (ZWNJ \u200c, ZWJ \u200d, ZWSP \u200b,
+ * BOM \uFEFF, directional marks, soft hyphens), collapses extra whitespace,
+ * normalizes NFC, and preserves leading zeros (e.g., "০০১" stays "০০১").
+ */
+export function sanitizeCsvText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw)
+    .normalize('NFC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const HEADER_ALIASES: Record<CsvMappedField, string[]> = {
+  votingCenter: [
+    'ভোটকেন্দ্র',
+    'ভোটকেন্দ্রেরনাম',
+    'votingcenter',
+    'voting_center',
+    'pollingcenter',
+    'polling_center',
+    'centername',
+  ],
+  gender: ['লিঙ্গ', 'gender', 'sex'],
+  ward: ['ওয়ার্ড', 'ওয়ার্ড', 'ওয়ার্ডনং', 'ওয়ার্ডনম্বর', 'ward', 'wardno'],
+  voterSerial: [
+    'ভোটারক্রমিক',
+    'ভোটারক্রমিকনং',
+    'ভোটারক্রমিকনম্বর',
+    'voterserial',
+    'voter_serial',
     'serialno',
     'serial_no',
     'serial',
@@ -29,73 +67,72 @@ const HEADER_ALIASES: Record<keyof Omit<ParsedVoterImportRow, 'serialNumeric'>, 
     'ক্রমিকনম্বর',
     'সিরিয়াল',
   ],
-  name: ['name', 'votername', 'voter_name', 'নাম', 'ভোটারেরনাম', 'ভোটারনাম'],
+  name: ['ভোটারনাম', 'ভোটারেরনাম', 'নাম', 'name', 'votername', 'voter_name'],
   voterNo: [
+    'ভোটারনম্বর',
+    'ভোটারনং',
     'voterno',
     'voter_no',
     'voterid',
     'voter_id',
     'nid',
-    'ভোটারনং',
-    'ভোটারনম্বর',
     'আইডি',
   ],
   fatherName: [
-    'fathername',
-    'father_name',
-    'father',
-    'husband',
     'পিতারনাম',
     'পিতা',
     'পিতাস্বামী',
     'স্বামীরনাম',
+    'fathername',
+    'father_name',
+    'father',
+    'husband',
   ],
-  motherName: ['mothername', 'mother_name', 'mother', 'মাতারনাম', 'মাতা'],
-  gender: ['gender', 'sex', 'লিঙ্গ'],
-  dateOfBirth: ['dateofbirth', 'date_of_birth', 'dob', 'birthdate', 'জন্মতারিখ'],
-  address: ['address', 'ঠিকানা', 'গ্রাম'],
-  occupation: ['occupation', 'profession', 'পেশা'],
-  votingCenter: [
-    'votingcenter',
-    'voting_center',
-    'pollingcenter',
-    'polling_center',
-    'ভোটকেন্দ্র',
-    'ভোটকেন্দ্রেরনাম',
+  motherName: ['মাতারনাম', 'মাতা', 'mothername', 'mother_name', 'mother'],
+  dateOfBirth: [
+    'জন্মতারিখ',
+    'dateofbirth',
+    'date_of_birth',
+    'dob',
+    'birthdate',
   ],
-  voterArea: ['voterarea', 'voter_area', 'area', 'ভোটারএলাকা', 'এলাকা'],
+  address: ['ঠিকানা', 'গ্রাম', 'address'],
+  occupation: ['পেশা', 'occupation', 'profession'],
+  voterArea: ['ভোটারএলাকা', 'এলাকা', 'voterarea', 'voter_area', 'area'],
   voterAreaCode: [
+    'ভোটারএলাকাকোড',
+    'এলাকাকোড',
     'voterareacode',
     'voter_area_code',
     'areacode',
     'area_code',
-    'ভোটারএলাকাকোড',
-    'এলাকাকোড',
   ],
 };
 
 function normalizeHeaderKey(raw: string): string {
-  return raw
-    .replace(/^\uFEFF/, '')
-    .trim()
+  return sanitizeCsvText(raw)
     .toLowerCase()
     .replace(/[\s\-_:./()]+/g, '');
 }
 
-function matchHeaderField(
-  header: string
-): keyof Omit<ParsedVoterImportRow, 'serialNumeric'> | null {
+function matchHeaderField(header: string): CsvMappedField | null {
   const norm = normalizeHeaderKey(header);
   for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
-    if (aliases.includes(norm)) {
-      return field as keyof Omit<ParsedVoterImportRow, 'serialNumeric'>;
+    const normalizedAliases = aliases.map((a) =>
+      a.normalize('NFC').toLowerCase().replace(/[\s\-_:./()]+/g, '')
+    );
+    if (normalizedAliases.includes(norm)) {
+      return field as CsvMappedField;
     }
   }
   return null;
 }
 
 export function parseSerialInteger(serialStr: string, fallbackIndex: number): number {
-  const englishDigitsOnly = banglaToEnglishDigits(serialStr).replace(/\D/g, '');
+  const englishDigitsOnly = banglaToEnglishDigits(sanitizeCsvText(serialStr)).replace(
+    /\D/g,
+    ''
+  );
   if (!englishDigitsOnly) return fallbackIndex;
   const parsed = parseInt(englishDigitsOnly, 10);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallbackIndex;
@@ -127,16 +164,16 @@ export function parseCsvMatrix(text: string): string[][] {
     } else if (ch === '"') {
       inQuotes = true;
     } else if (ch === ',') {
-      row.push(current.trim());
+      row.push(sanitizeCsvText(current));
       current = '';
     } else if (ch === '\r' && next === '\n') {
-      row.push(current.trim());
+      row.push(sanitizeCsvText(current));
       if (row.some((cell) => cell !== '')) rows.push(row);
       row = [];
       current = '';
       i++;
     } else if (ch === '\n' || ch === '\r') {
-      row.push(current.trim());
+      row.push(sanitizeCsvText(current));
       if (row.some((cell) => cell !== '')) rows.push(row);
       row = [];
       current = '';
@@ -146,7 +183,7 @@ export function parseCsvMatrix(text: string): string[][] {
   }
 
   if (current.length > 0 || row.length > 0) {
-    row.push(current.trim());
+    row.push(sanitizeCsvText(current));
     if (row.some((cell) => cell !== '')) rows.push(row);
   }
 
@@ -166,7 +203,7 @@ export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
   const hasAnyRecognizedHeader = columnMap.some((f) => f !== null);
   if (!hasAnyRecognizedHeader) {
     throw new Error(
-      'CSV ফাইলের কলাম হেডার চেনা যায়নি। নমুনা CSV ডাউনলোড করে সঠিক কলাম নাম (serialNo, name, voterNo, fatherName, motherName, gender, dateOfBirth, address, occupation) ব্যবহার করুন।'
+      'CSV ফাইলের কলাম হেডার চেনা যায়নি। নমুনা CSV ডাউনলোড করে সঠিক ১৩টি বাংলা কলাম হেডার ব্যবহার করুন।'
     );
   }
 
@@ -174,34 +211,38 @@ export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
 
   for (let r = 1; r < matrix.length; r++) {
     const cells = matrix[r];
-    if (cells.every((c) => !c.trim())) continue;
+    if (cells.every((c) => !sanitizeCsvText(c))) continue;
 
     const record: Record<string, string> = {};
     columnMap.forEach((field, idx) => {
       if (field && cells[idx] !== undefined) {
-        record[field] = cells[idx].trim();
+        record[field] = sanitizeCsvText(cells[idx]);
       }
     });
 
-    const serialStr = (record.serialNo || String(results.length + 1)).slice(0, 40);
-    const serialNumeric = parseSerialInteger(serialStr, results.length + 1);
     const name = record.name || '';
     const voterNo = record.voterNo || '';
-
     if (!name && !voterNo) continue;
 
+    const centerIndex = results.length + 1;
+    // Preserve exact voterSerial string (including leading zeros like "০০১"), never overwrite with centerIndex
+    const voterSerial = (record.voterSerial || '').slice(0, 40);
+    const serialNumeric = parseSerialInteger(voterSerial, centerIndex);
+
     results.push({
-      serialNo: serialStr,
+      votingCenter: record.votingCenter || '',
+      gender: record.gender || '',
+      ward: record.ward || '',
+      voterSerial,
+      centerIndex,
       serialNumeric,
       name,
       voterNo,
       fatherName: record.fatherName || '',
       motherName: record.motherName || '',
-      gender: record.gender || '',
       dateOfBirth: record.dateOfBirth || '',
       address: record.address || '',
       occupation: record.occupation || '',
-      votingCenter: record.votingCenter || '',
       voterArea: record.voterArea || '',
       voterAreaCode: record.voterAreaCode || '',
     });
@@ -215,6 +256,6 @@ export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
 }
 
 export const SAMPLE_VOTER_CSV_CONTENT =
-  '\uFEFFserialNo,name,voterNo,fatherName,motherName,gender,dateOfBirth,address,occupation,voterArea,voterAreaCode\n' +
-  '০০১,মোঃ রহিম মিয়া,8765432100001,মোঃ করিম উদ্দিন,মোছাঃ আমেনা বেগম,পুরুষ,01/01/1985,পূর্ব পাড়া,কৃষি,পূর্ব পাড়া,০৪৫৬\n' +
-  '০০২,মোছাঃ খাদিজা খাতুন,8765432100002,মোঃ জব্বার আলী,মোছাঃ রোকেয়া বেগম,মহিলা,12/05/1990,মধ্য পাড়া,গৃহিণী,মধ্য পাড়া,০৪৫৬\n';
+  '\uFEFFভোট কেন্দ্র,লিঙ্গ,ওয়ার্ড,ভোটার ক্রমিক,ভোটার নাম,ভোটার নম্বর,পিতার নাম,মাতার নাম,জন্ম তারিখ,ঠিকানা,পেশা,ভোটার এলাকা,ভোটার এলাকা কোড\n' +
+  'আগরদাঁড়ি সরকারি প্রাথমিক বিদ্যালয়,পুরুষ,০৪,০০১,মোঃ রহিম মিয়া,8765432100001,মোঃ করিম উদ্দিন,মোছাঃ আমেনা বেগম,01/01/1985,পূর্ব পাড়া,কৃষি,পূর্ব পাড়া,০৪৫৬\n' +
+  'আগরদাঁড়ি সরকারি প্রাথমিক বিদ্যালয়,মহিলা,০৪,০০২,মোছাঃ খাদিজা খাতুন,8765432100002,মোঃ জব্বার আলী,মোছাঃ রোকেয়া বেগম,12/05/1990,মধ্য পাড়া,গৃহিণী,মধ্য পাড়া,০৪৫৬\n';
