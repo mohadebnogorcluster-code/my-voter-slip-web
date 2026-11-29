@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import {
   Search,
   Printer,
@@ -87,6 +87,8 @@ export function VoterSearchWorkspace({
   const [globalSearching, setGlobalSearching] = useState(false);
   const [isGlobalMode, setIsGlobalMode] = useState(false);
 
+  const autoAppliedKeyRef = useRef<string>('');
+
   // Load polling centers directory
   useEffect(() => {
     let active = true;
@@ -105,7 +107,28 @@ export function VoterSearchWorkspace({
         setCenters(list);
         onCentersLoaded?.(list);
       } catch (err) {
-        // Fallback to user's assigned area if rules enforce scoped reads
+        // Fallback: first try assigned centerId doc directly, then user's scoped area
+        if (userRequest?.centerId) {
+          try {
+            const directSnap = await getDoc(doc(db, 'centers_list', userRequest.centerId));
+            if (!active) return;
+            if (directSnap.exists()) {
+              const singleList: PollingCenter[] = [
+                {
+                  id: directSnap.id,
+                  ...(directSnap.data() as Omit<PollingCenter, 'id'>),
+                },
+              ];
+              setCenters(singleList);
+              onCentersLoaded?.(singleList);
+              setLoadingCenters(false);
+              return;
+            }
+          } catch {
+            // Continue to area-scoped query fallback
+          }
+        }
+
         if (userRequest?.division && userRequest?.district && userRequest?.upazila) {
           try {
             const scopedQ = query(
@@ -148,19 +171,80 @@ export function VoterSearchWorkspace({
     return () => {
       active = false;
     };
-  }, [userRequest?.division, userRequest?.district, userRequest?.upazila]);
+  }, [
+    userRequest?.centerId,
+    userRequest?.division,
+    userRequest?.district,
+    userRequest?.upazila,
+  ]);
 
-  // Auto-select user's assigned area once centers load (if matching)
+  // Auto-select assigned center once centers load (matching centerId first, then normalized centerName)
   useEffect(() => {
-    if (centers.length === 0 || division || selectedCenterId) return;
-    if (userRequest?.division) {
-      const reqDiv = normalizeGeoText(userRequest.division);
-      const reqDist = normalizeGeoText(userRequest.district || '');
-      const reqUpz = normalizeGeoText(userRequest.upazila || '');
-      const reqUnion = normalizeGeoText(userRequest.union || '');
-      const reqWard = normalizeGeoText(userRequest.ward || '');
-      const reqCenter = normalizeGeoText(userRequest.centerName || '');
+    if (centers.length === 0 || selectedCenterId) return;
 
+    const assignmentKey = `${userRequest?.userId || ''}|${userRequest?.centerId || ''}|${
+      userRequest?.centerName || ''
+    }`;
+    if (autoAppliedKeyRef.current === assignmentKey && division) return;
+
+    const applyCenterSelection = (matched: PollingCenter) => {
+      autoAppliedKeyRef.current = assignmentKey;
+      setDivision(matched.division || '');
+      setDistrict(matched.district || '');
+      setUpazila(matched.upazila || '');
+      setUnion(matched.union || '');
+      setWard(matched.ward || '');
+      setSelectedCenterId(matched.id);
+    };
+
+    // 1. Direct match by assigned userRequest.centerId
+    if (userRequest?.centerId) {
+      const matchedById = centers.find((c) => c.id === userRequest.centerId);
+      if (matchedById) {
+        applyCenterSelection(matchedById);
+        return;
+      }
+    }
+
+    // 2. Match by normalized centerName (with area preference, falling back to unique name match)
+    const reqCenter = normalizeGeoText(userRequest?.centerName || '');
+    const reqDiv = normalizeGeoText(userRequest?.division || '');
+    const reqDist = normalizeGeoText(userRequest?.district || '');
+    const reqUpz = normalizeGeoText(userRequest?.upazila || '');
+    const reqUnion = normalizeGeoText(userRequest?.union || '');
+    const reqWard = normalizeGeoText(userRequest?.ward || '');
+
+    if (reqCenter) {
+      const nameMatches = centers.filter(
+        (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
+      );
+      if (nameMatches.length === 1) {
+        applyCenterSelection(nameMatches[0]);
+        return;
+      }
+      if (nameMatches.length > 1) {
+        const scoped = nameMatches.filter(
+          (c) =>
+            (!reqDiv || normalizeGeoText(c.division || '') === reqDiv) &&
+            (!reqDist || normalizeGeoText(c.district || '') === reqDist) &&
+            (!reqUpz || normalizeGeoText(c.upazila || '') === reqUpz) &&
+            (!reqUnion || normalizeGeoText(c.union || '') === reqUnion)
+        );
+        const picked =
+          (scoped.length === 1
+            ? scoped[0]
+            : scoped.find((c) => normalizeGeoText(c.ward || '') === reqWard) || scoped[0]) ||
+          nameMatches[0];
+        if (picked) {
+          applyCenterSelection(picked);
+          return;
+        }
+      }
+    }
+
+    // 3. Fallback area cascade if centerId/centerName did not directly resolve
+    if (userRequest?.division && !division) {
+      autoAppliedKeyRef.current = assignmentKey;
       const divCenters = centers.filter((c) => normalizeGeoText(c.division || '') === reqDiv);
       if (divCenters.length > 0) {
         setDivision(divCenters[0].division || '');
@@ -174,86 +258,29 @@ export function VoterSearchWorkspace({
           );
           if (upzCenters.length > 0) {
             setUpazila(upzCenters[0].upazila || '');
-
             const unionCenters = reqUnion
               ? upzCenters.filter((c) => normalizeGeoText(c.union || '') === reqUnion)
               : upzCenters;
-
             if (reqUnion && unionCenters.length > 0) {
               setUnion(unionCenters[0].union || '');
             }
-
-            // Match center name against (centerName || votingCenter || '')
-            // Ignore ward mismatch if there is only 1 matching center for that union/center name
-            const centerMatchesInUnion = reqCenter
-              ? unionCenters.filter(
-                  (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
-                )
-              : [];
-
-            if (centerMatchesInUnion.length === 1) {
-              const matched = centerMatchesInUnion[0];
-              setUnion(matched.union || '');
-              setWard(matched.ward || '');
-              setSelectedCenterId(matched.id);
-              return;
-            }
-
-            if (centerMatchesInUnion.length > 1) {
-              const narrowed = reqWard
-                ? centerMatchesInUnion.filter(
-                    (c) => normalizeGeoText(c.ward || '') === reqWard
-                  )
-                : centerMatchesInUnion;
-              const picked = narrowed[0] || centerMatchesInUnion[0];
-              setUnion(picked.union || '');
-              setWard(picked.ward || '');
-              setSelectedCenterId(picked.id);
-              return;
-            }
-
-            const centerMatchesInUpazila = reqCenter
-              ? upzCenters.filter(
-                  (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
-                )
-              : [];
-
-            if (centerMatchesInUpazila.length === 1) {
-              const matched = centerMatchesInUpazila[0];
-              setUnion(matched.union || '');
-              setWard(matched.ward || '');
-              setSelectedCenterId(matched.id);
-              return;
-            }
-
             const wardCenters = reqWard
               ? unionCenters.filter((c) => normalizeGeoText(c.ward || '') === reqWard)
               : unionCenters;
-
             if (reqWard && wardCenters.length > 0) {
               setWard(wardCenters[0].ward || '');
             }
-
             if (wardCenters.length === 1) {
-              setUnion(wardCenters[0].union || '');
-              setWard(wardCenters[0].ward || '');
-              setSelectedCenterId(wardCenters[0].id);
+              applyCenterSelection(wardCenters[0]);
             } else if (unionCenters.length === 1) {
-              setUnion(unionCenters[0].union || '');
-              setWard(unionCenters[0].ward || '');
-              setSelectedCenterId(unionCenters[0].id);
+              applyCenterSelection(unionCenters[0]);
             }
           }
         }
       }
-    } else if (centers.length === 1) {
-      const only = centers[0];
-      setDivision(only.division || '');
-      setDistrict(only.district || '');
-      setUpazila(only.upazila || '');
-      setUnion(only.union || '');
-      setWard(only.ward || '');
-      setSelectedCenterId(only.id);
+    } else if (!userRequest && centers.length === 1 && !division) {
+      autoAppliedKeyRef.current = assignmentKey;
+      applyCenterSelection(centers[0]);
     }
   }, [centers, userRequest, division, selectedCenterId]);
 

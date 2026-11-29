@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -37,6 +38,7 @@ import {
   toFirestoreMillis,
 } from '../utils/slipHelpers';
 import {
+  buildDeterministicCenterId,
   parseSerialInteger,
   parseVoterCsvText,
   sanitizeCsvText,
@@ -79,6 +81,72 @@ const REQUEST_STATUS_FILTERS: { id: 'all' | UserRequestStatus; label: string }[]
   { id: 'blocked', label: 'স্থগিত' },
 ];
 
+function getPollingCenterLabel(c: { centerName?: string; votingCenter?: string }): string {
+  return normalizeGeoText(c.centerName || c.votingCenter || '');
+}
+
+function findMatchingCenterForRequest(
+  req: UserRequest,
+  centers: PollingCenter[]
+): PollingCenter | undefined {
+  if (req.centerId) {
+    const byId = centers.find((c) => c.id === req.centerId);
+    if (byId) return byId;
+  }
+  const reqCenter = normalizeGeoText(req.centerName || '');
+  if (!reqCenter) return undefined;
+
+  const reqDiv = normalizeGeoText(req.division || '');
+  const reqDist = normalizeGeoText(req.district || '');
+  const reqUpz = normalizeGeoText(req.upazila || '');
+  const reqUnion = normalizeGeoText(req.union || '');
+  const reqWard = normalizeGeoText(req.ward || '');
+
+  const sameCenterInArea = centers.filter(
+    (c) =>
+      getPollingCenterLabel(c) === reqCenter &&
+      (!reqDiv || normalizeGeoText(c.division || '') === reqDiv) &&
+      (!reqDist || normalizeGeoText(c.district || '') === reqDist) &&
+      (!reqUpz || normalizeGeoText(c.upazila || '') === reqUpz) &&
+      (!reqUnion || normalizeGeoText(c.union || '') === reqUnion)
+  );
+  if (sameCenterInArea.length === 1) return sameCenterInArea[0];
+  if (sameCenterInArea.length > 1) {
+    return (
+      sameCenterInArea.find((c) => normalizeGeoText(c.ward || '') === reqWard) ||
+      sameCenterInArea[0]
+    );
+  }
+  return undefined;
+}
+
+function findCenterByLocationValue(
+  loc: BdLocationValue,
+  centers: PollingCenter[]
+): PollingCenter | undefined {
+  const div = normalizeGeoText(loc.division);
+  const dist = normalizeGeoText(loc.district);
+  const upz = normalizeGeoText(loc.upazila);
+  const union = normalizeGeoText(loc.union);
+  const ward = normalizeGeoText(loc.ward);
+  const centerName = normalizeGeoText(loc.centerName);
+  if (!centerName) return undefined;
+
+  const candidates = centers.filter(
+    (c) =>
+      getPollingCenterLabel(c) === centerName &&
+      (!div || normalizeGeoText(c.division || '') === div) &&
+      (!dist || normalizeGeoText(c.district || '') === dist) &&
+      (!upz || normalizeGeoText(c.upazila || '') === upz) &&
+      (!union || normalizeGeoText(c.union || '') === union)
+  );
+  if (candidates.length === 1) return candidates[0];
+  if (candidates.length > 1) {
+    return candidates.find((c) => normalizeGeoText(c.ward || '') === ward) || candidates[0];
+  }
+  return undefined;
+}
+
 export function AdminConsoleView({
   adminUid,
   onCentersLoaded,
@@ -94,6 +162,7 @@ export function AdminConsoleView({
   const [requestSearch, setRequestSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [editingRequest, setEditingRequest] = useState<UserRequest | null>(null);
+  const [editSelectedCenterId, setEditSelectedCenterId] = useState<string>('');
   const [editLocation, setEditLocation] = useState<BdLocationValue>({
     division: '',
     district: '',
@@ -180,10 +249,22 @@ export function AdminConsoleView({
     setUpdatingUid(userId);
     const path = `user_requests/${userId}`;
     try {
-      await updateDoc(doc(db, 'user_requests', userId), {
+      const targetReq = requests.find((r) => r.userId === userId);
+      const matchedCenter =
+        status === 'approved' && targetReq
+          ? findMatchingCenterForRequest(targetReq, centers)
+          : undefined;
+
+      const updatePayload: Record<string, unknown> = {
         status,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (matchedCenter) {
+        updatePayload.centerId = matchedCenter.id;
+        updatePayload.centerName = getPollingCenterLabel(matchedCenter);
+      }
+
+      await updateDoc(doc(db, 'user_requests', userId), updatePayload);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     } finally {
@@ -194,13 +275,29 @@ export function AdminConsoleView({
   const openEditRequestModal = (req: UserRequest) => {
     setEditError(null);
     setEditingRequest(req);
+    const matchedCenter = findMatchingCenterForRequest(req, centers);
+    setEditSelectedCenterId(matchedCenter?.id || req.centerId || '');
     setEditLocation({
-      division: req.division || '',
-      district: req.district || '',
-      upazila: req.upazila || '',
-      union: req.union || '',
-      ward: req.ward || '',
-      centerName: req.centerName || '',
+      division: req.division || matchedCenter?.division || '',
+      district: req.district || matchedCenter?.district || '',
+      upazila: req.upazila || matchedCenter?.upazila || '',
+      union: req.union || matchedCenter?.union || '',
+      ward: req.ward || matchedCenter?.ward || '',
+      centerName: req.centerName || (matchedCenter ? getPollingCenterLabel(matchedCenter) : ''),
+    });
+  };
+
+  const handleSelectCenterInEditModal = (centerId: string) => {
+    setEditSelectedCenterId(centerId);
+    const chosen = centers.find((c) => c.id === centerId);
+    if (!chosen) return;
+    setEditLocation({
+      division: chosen.division || '',
+      district: chosen.district || '',
+      upazila: chosen.upazila || '',
+      union: chosen.union || '',
+      ward: chosen.ward || '',
+      centerName: getPollingCenterLabel(chosen),
     });
   };
 
@@ -222,19 +319,31 @@ export function AdminConsoleView({
       return;
     }
 
+    // Resolve exact centerId from centers_list if selected or matched
+    const explicitCenter = editSelectedCenterId
+      ? centers.find(
+          (c) =>
+            c.id === editSelectedCenterId && getPollingCenterLabel(c) === centerName
+        )
+      : undefined;
+    const matchedCenter =
+      explicitCenter || findCenterByLocationValue(editLocation, centers);
+
     setSavingEdit(true);
     const path = `user_requests/${editingRequest.userId}`;
     try {
-      await updateDoc(doc(db, 'user_requests', editingRequest.userId), {
+      const payload: Record<string, unknown> = {
         division,
         district,
         upazila,
         union,
         ward,
-        centerName,
+        centerName: matchedCenter ? getPollingCenterLabel(matchedCenter) : centerName,
+        ...(matchedCenter ? { centerId: matchedCenter.id } : {}),
         ...(alsoApprove ? { status: 'approved' as const } : {}),
         updatedAt: serverTimestamp(),
-      });
+      };
+      await updateDoc(doc(db, 'user_requests', editingRequest.userId), payload);
       setEditingRequest(null);
     } catch (err) {
       setEditError(
@@ -382,8 +491,16 @@ export function AdminConsoleView({
         throw new Error('কেন্দ্রের বিভাগ, জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড এবং নাম খালি রাখা যাবে না।');
       }
 
-      const centerRef = doc(collection(db, 'centers_list'));
-      const centerId = centerRef.id;
+      // Generate deterministic centerId from Admin-entered Division, District, Upazila, Union, Ward & Center Name
+      const centerId = buildDeterministicCenterId(
+        safeDivision,
+        safeDistrict,
+        safeUpazila,
+        safeUnion,
+        safeWard,
+        safeCenterName
+      );
+      const centerRef = doc(db, 'centers_list', centerId);
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(centerId)) {
         throw new Error('অবৈধ centerId তৈরি হয়েছে।');
       }
@@ -399,7 +516,6 @@ export function AdminConsoleView({
         const serialStr = rawVoterSerial || String(centerIndex);
         const serialNum = parseSerialInteger(rawVoterSerial, centerIndex);
         const rowWard = cleanStr(row.ward, 30) || safeWard;
-        const rowVotingCenter = cleanStr(row.votingCenter, 200) || safeCenterName;
 
         const genderStr = cleanStr(row.gender, 40);
         const gLower = genderStr.toLowerCase();
@@ -409,6 +525,7 @@ export function AdminConsoleView({
           maleCount += 1;
         }
 
+        // Ignore CSV votingCenter column completely; strictly enforce Admin's centerId & centerName
         const voterDoc: Record<string, unknown> = {
           centerId,
           division: safeDivision,
@@ -417,7 +534,7 @@ export function AdminConsoleView({
           union: safeUnion,
           ward: rowWard,
           centerName: safeCenterName,
-          votingCenter: rowVotingCenter,
+          votingCenter: safeCenterName,
           voterSerial: rawVoterSerial,
           centerIndex,
           serialNo: serialStr,
@@ -446,30 +563,63 @@ export function AdminConsoleView({
         return voterDoc;
       });
 
-      // Use the exact same serverTimestamp() reference so createdAt == updatedAt in Firestore Rules
-      const centerTimestamp = serverTimestamp();
-      const centerPayload: Record<string, unknown> = {
-        division: safeDivision,
-        district: safeDistrict,
-        upazila: safeUpazila,
-        union: safeUnion,
-        ward: safeWard,
-        centerName: safeCenterName,
-        totalVoters: Math.trunc(voterPayloads.length),
-        maleCount: Math.trunc(maleCount),
-        femaleCount: Math.trunc(femaleCount),
-        uploadedByUid: currentUid,
-        createdAt: centerTimestamp,
-        updatedAt: centerTimestamp,
-      };
-      if (safeFormAreaCode) {
-        centerPayload.voterAreaCode = safeFormAreaCode;
-      }
+      const existingCenterSnap = await getDoc(centerRef);
 
-      // 1. Write center metadata document first
-      const headerBatch = writeBatch(db);
-      headerBatch.set(centerRef, centerPayload);
-      await headerBatch.commit();
+      if (existingCenterSnap.exists()) {
+        // Re-uploading to an existing deterministic centerId: clear previous voters for this centerId first
+        const oldVotersSnap = await getDocs(
+          query(collection(db, 'voters_data'), where('centerId', '==', centerId))
+        );
+        const oldDocs = oldVotersSnap.docs;
+        for (let i = 0; i < oldDocs.length; i += 400) {
+          const delBatch = writeBatch(db);
+          oldDocs.slice(i, i + 400).forEach((d) => delBatch.delete(d.ref));
+          await delBatch.commit();
+        }
+
+        const updateCenterPayload: Record<string, unknown> = {
+          division: safeDivision,
+          district: safeDistrict,
+          upazila: safeUpazila,
+          union: safeUnion,
+          ward: safeWard,
+          centerName: safeCenterName,
+          totalVoters: Math.trunc(voterPayloads.length),
+          maleCount: Math.trunc(maleCount),
+          femaleCount: Math.trunc(femaleCount),
+          uploadedByUid: currentUid,
+          updatedAt: serverTimestamp(),
+        };
+        if (safeFormAreaCode) {
+          updateCenterPayload.voterAreaCode = safeFormAreaCode;
+        }
+        await updateDoc(centerRef, updateCenterPayload);
+      } else {
+        // Use the exact same serverTimestamp() reference so createdAt == updatedAt in Firestore Rules
+        const centerTimestamp = serverTimestamp();
+        const centerPayload: Record<string, unknown> = {
+          division: safeDivision,
+          district: safeDistrict,
+          upazila: safeUpazila,
+          union: safeUnion,
+          ward: safeWard,
+          centerName: safeCenterName,
+          totalVoters: Math.trunc(voterPayloads.length),
+          maleCount: Math.trunc(maleCount),
+          femaleCount: Math.trunc(femaleCount),
+          uploadedByUid: currentUid,
+          createdAt: centerTimestamp,
+          updatedAt: centerTimestamp,
+        };
+        if (safeFormAreaCode) {
+          centerPayload.voterAreaCode = safeFormAreaCode;
+        }
+
+        // 1. Write center metadata document first
+        const headerBatch = writeBatch(db);
+        headerBatch.set(centerRef, centerPayload);
+        await headerBatch.commit();
+      }
 
       // 2. Write voter records sequentially in batches of 450 documents (Firestore max 500)
       const BATCH_LIMIT = 450;
@@ -484,9 +634,9 @@ export function AdminConsoleView({
 
       setImportFeedback({
         type: 'success',
-        text: `"${safeCenterName}" কেন্দ্রে ${formatBnNumber(
+        text: `"${safeCenterName}" (ID: ${centerId}) কেন্দ্রে ${formatBnNumber(
           voterPayloads.length
-        )} জন ভোটারের তথ্য সফলভাবে আপলোড হয়েছে।`,
+        )} জন ভোটারের তথ্য সফলভাবে সংরক্ষিত হয়েছে।`,
       });
       setImportLocation((prev) => ({
         ...prev,
@@ -646,8 +796,21 @@ export function AdminConsoleView({
                           {req.union}, ওয়ার্ড {req.ward}
                         </div>
                         {req.centerName && (
-                          <div className="text-[11px] font-medium text-emerald-800">
-                            কেন্দ্র: {req.centerName}
+                          <div className="text-[11px] font-medium text-emerald-800 flex items-center gap-1.5 flex-wrap">
+                            <span>কেন্দ্র: {req.centerName}</span>
+                            {req.centerId ? (
+                              <span className="text-[10px] font-mono bg-emerald-50 border border-emerald-200 text-emerald-800 px-1.5 py-0.5 rounded">
+                                লিংকড
+                              </span>
+                            ) : findMatchingCenterForRequest(req, centers) ? (
+                              <span className="text-[10px] bg-sky-50 border border-sky-200 text-sky-800 px-1.5 py-0.5 rounded">
+                                অনুমোদনে স্বয়ংক্রিয় লিংক হবে
+                              </span>
+                            ) : (
+                              <span className="text-[10px] bg-amber-50 border border-amber-200 text-amber-800 px-1.5 py-0.5 rounded">
+                                কেন্দ্র মিলেনি
+                              </span>
+                            )}
                           </div>
                         )}
                         <div className="text-[11px] text-slate-500">
@@ -811,7 +974,13 @@ export function AdminConsoleView({
                 requireCenterName={true}
                 showAreaCode={true}
                 compact={true}
+                enableDynamicCenterSuggestions={true}
+                preloadedCenters={centers}
               />
+
+              <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                নিরাপত্তা নিয়ম: CSV ফাইলের &ldquo;ভোট কেন্দ্র&rdquo; কলামটি উপেক্ষা করা হবে এবং ওপরে অ্যাডমিনের নির্বাচিত বা লিখিত ভোটকেন্দ্রের নাম ও ইউনিক centerId প্রতিটি ভোটারের সাথে যুক্ত হবে।
+              </p>
 
               {importMode === 'csv' ? (
                 <div className="space-y-3 pt-2 border-t border-slate-100">
@@ -1055,9 +1224,35 @@ export function AdminConsoleView({
                 </div>
               )}
 
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                <label className="block text-xs font-semibold text-emerald-950">
+                  ডাটাবেস থেকে সরাসরি ভোটকেন্দ্র নির্বাচন করুন (centers_list)
+                </label>
+                <select
+                  value={editSelectedCenterId}
+                  onChange={(e) => handleSelectCenterInEditModal(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white border border-emerald-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  <option value="">— আপলোডকৃত কেন্দ্রের তালিকা থেকে নির্বাচন করুন —</option>
+                  {centers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {getPollingCenterLabel(c) || 'নামহীন কেন্দ্র'} · {c.union} (ওয়ার্ড {c.ward}) —{' '}
+                      {c.upazila}, {c.district}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-emerald-900">
+                  তালিকা থেকে কেন্দ্র নির্বাচন করলে সঠিক centerId ও এলাকা স্বয়ংক্রিয়ভাবে যুক্ত হবে, ফলে ইউজার লগইন করলেই সরাসরি ভোটার তালিকা দেখতে পাবেন।
+                </p>
+              </div>
+
               <BdLocationSelector
                 value={editLocation}
-                onChange={setEditLocation}
+                onChange={(next) => {
+                  setEditLocation(next);
+                  const matched = findCenterByLocationValue(next, centers);
+                  setEditSelectedCenterId(matched?.id || '');
+                }}
                 requireCenterName={true}
                 enableDynamicCenterSuggestions={true}
                 preloadedCenters={centers}

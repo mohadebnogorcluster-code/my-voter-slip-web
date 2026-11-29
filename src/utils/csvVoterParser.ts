@@ -38,6 +38,34 @@ export function sanitizeCsvText(raw: unknown): string {
     .trim();
 }
 
+/**
+ * Generates a deterministic, Firestore-rule-compliant document ID (^[a-zA-Z0-9_-]{1,128}$)
+ * from Division, District, Upazila, Union, Ward, and Center Name.
+ */
+export function buildDeterministicCenterId(
+  division: string,
+  district: string,
+  upazila: string,
+  union: string,
+  ward: string,
+  centerName: string
+): string {
+  const canonical = [division, district, upazila, union, ward, centerName]
+    .map((part) => sanitizeCsvText(part).toLowerCase())
+    .join('|');
+
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i++) {
+    const code = canonical.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + (i & 0xff);
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `ctr_${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+}
+
 const HEADER_ALIASES: Record<CsvMappedField, string[]> = {
   votingCenter: [
     'ভোটকেন্দ্র',

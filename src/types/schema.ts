@@ -88,6 +88,7 @@ export interface UserRequest {
   upazila: string;
   union: string;
   ward: string;
+  centerId?: string;
   centerName?: string;
   paymentNote: string;
   deviceId: string;
