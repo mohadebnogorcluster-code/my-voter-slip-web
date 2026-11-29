@@ -43,6 +43,10 @@ const GENDER_FILTER_LABELS: Record<'all' | 'male' | 'female', string> = {
   female: 'মহিলা',
 };
 
+function getCenterTitle(item: { centerName?: string; votingCenter?: string }): string {
+  return (item.centerName || item.votingCenter || '').trim();
+}
+
 export function VoterSearchWorkspace({
   userRequest,
   queuedIds,
@@ -97,7 +101,7 @@ export function VoterSearchWorkspace({
           id: d.id,
           ...(d.data() as Omit<PollingCenter, 'id'>),
         }));
-        list.sort((a, b) => a.centerName.localeCompare(b.centerName));
+        list.sort((a, b) => getCenterTitle(a).localeCompare(getCenterTitle(b)));
         setCenters(list);
         onCentersLoaded?.(list);
       } catch (err) {
@@ -116,7 +120,7 @@ export function VoterSearchWorkspace({
               id: d.id,
               ...(d.data() as Omit<PollingCenter, 'id'>),
             }));
-            list.sort((a, b) => a.centerName.localeCompare(b.centerName));
+            list.sort((a, b) => getCenterTitle(a).localeCompare(getCenterTitle(b)));
             setCenters(list);
             onCentersLoaded?.(list);
           } catch (scopedErr) {
@@ -157,47 +161,86 @@ export function VoterSearchWorkspace({
       const reqWard = normalizeGeoText(userRequest.ward || '');
       const reqCenter = normalizeGeoText(userRequest.centerName || '');
 
-      const divCenters = centers.filter((c) => normalizeGeoText(c.division) === reqDiv);
+      const divCenters = centers.filter((c) => normalizeGeoText(c.division || '') === reqDiv);
       if (divCenters.length > 0) {
-        setDivision(divCenters[0].division);
-        const distCenters = divCenters.filter((c) => normalizeGeoText(c.district) === reqDist);
+        setDivision(divCenters[0].division || '');
+        const distCenters = divCenters.filter(
+          (c) => normalizeGeoText(c.district || '') === reqDist
+        );
         if (distCenters.length > 0) {
-          setDistrict(distCenters[0].district);
-          const upzCenters = distCenters.filter((c) => normalizeGeoText(c.upazila) === reqUpz);
+          setDistrict(distCenters[0].district || '');
+          const upzCenters = distCenters.filter(
+            (c) => normalizeGeoText(c.upazila || '') === reqUpz
+          );
           if (upzCenters.length > 0) {
-            setUpazila(upzCenters[0].upazila);
+            setUpazila(upzCenters[0].upazila || '');
 
             const unionCenters = reqUnion
-              ? upzCenters.filter((c) => normalizeGeoText(c.union) === reqUnion)
+              ? upzCenters.filter((c) => normalizeGeoText(c.union || '') === reqUnion)
               : upzCenters;
 
             if (reqUnion && unionCenters.length > 0) {
-              setUnion(unionCenters[0].union);
+              setUnion(unionCenters[0].union || '');
+            }
+
+            // Match center name against (centerName || votingCenter || '')
+            // Ignore ward mismatch if there is only 1 matching center for that union/center name
+            const centerMatchesInUnion = reqCenter
+              ? unionCenters.filter(
+                  (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
+                )
+              : [];
+
+            if (centerMatchesInUnion.length === 1) {
+              const matched = centerMatchesInUnion[0];
+              setUnion(matched.union || '');
+              setWard(matched.ward || '');
+              setSelectedCenterId(matched.id);
+              return;
+            }
+
+            if (centerMatchesInUnion.length > 1) {
+              const narrowed = reqWard
+                ? centerMatchesInUnion.filter(
+                    (c) => normalizeGeoText(c.ward || '') === reqWard
+                  )
+                : centerMatchesInUnion;
+              const picked = narrowed[0] || centerMatchesInUnion[0];
+              setUnion(picked.union || '');
+              setWard(picked.ward || '');
+              setSelectedCenterId(picked.id);
+              return;
+            }
+
+            const centerMatchesInUpazila = reqCenter
+              ? upzCenters.filter(
+                  (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
+                )
+              : [];
+
+            if (centerMatchesInUpazila.length === 1) {
+              const matched = centerMatchesInUpazila[0];
+              setUnion(matched.union || '');
+              setWard(matched.ward || '');
+              setSelectedCenterId(matched.id);
+              return;
             }
 
             const wardCenters = reqWard
-              ? unionCenters.filter((c) => normalizeGeoText(c.ward) === reqWard)
+              ? unionCenters.filter((c) => normalizeGeoText(c.ward || '') === reqWard)
               : unionCenters;
 
             if (reqWard && wardCenters.length > 0) {
-              setWard(wardCenters[0].ward);
+              setWard(wardCenters[0].ward || '');
             }
 
-            const exactCenterMatches = reqCenter
-              ? wardCenters.filter((c) => normalizeGeoText(c.centerName) === reqCenter)
-              : [];
-
-            if (exactCenterMatches.length > 0) {
-              setUnion(exactCenterMatches[0].union);
-              setWard(exactCenterMatches[0].ward);
-              setSelectedCenterId(exactCenterMatches[0].id);
-            } else if (wardCenters.length === 1) {
-              setUnion(wardCenters[0].union);
-              setWard(wardCenters[0].ward);
+            if (wardCenters.length === 1) {
+              setUnion(wardCenters[0].union || '');
+              setWard(wardCenters[0].ward || '');
               setSelectedCenterId(wardCenters[0].id);
             } else if (unionCenters.length === 1) {
-              setUnion(unionCenters[0].union);
-              setWard(unionCenters[0].ward);
+              setUnion(unionCenters[0].union || '');
+              setWard(unionCenters[0].ward || '');
               setSelectedCenterId(unionCenters[0].id);
             }
           }
@@ -205,11 +248,11 @@ export function VoterSearchWorkspace({
       }
     } else if (centers.length === 1) {
       const only = centers[0];
-      setDivision(only.division);
-      setDistrict(only.district);
-      setUpazila(only.upazila);
-      setUnion(only.union);
-      setWard(only.ward);
+      setDivision(only.division || '');
+      setDistrict(only.district || '');
+      setUpazila(only.upazila || '');
+      setUnion(only.union || '');
+      setWard(only.ward || '');
       setSelectedCenterId(only.id);
     }
   }, [centers, userRequest, division, selectedCenterId]);
@@ -623,7 +666,7 @@ export function VoterSearchWorkspace({
               </option>
               {filteredCenters.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.centerName} ({formatBnNumber(c.totalVoters)})
+                  {getCenterTitle(c) || 'নামহীন কেন্দ্র'} ({formatBnNumber(c.totalVoters ?? 0)})
                 </option>
               ))}
             </select>
@@ -636,7 +679,7 @@ export function VoterSearchWorkspace({
             <div className="col-span-2">
               <div className="text-slate-500">নির্বাচিত ভোটকেন্দ্র</div>
               <div className="font-semibold text-slate-900 text-sm mt-0.5">
-                {activeCenter.centerName}
+                {getCenterTitle(activeCenter) || 'নামহীন কেন্দ্র'}
               </div>
               <div className="text-slate-600 mt-0.5">
                 {activeCenter.union} · ওয়ার্ড {activeCenter.ward}
@@ -678,7 +721,7 @@ export function VoterSearchWorkspace({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                disabled={voters.length === 0}
+                disabled={!selectedCenterId && !isGlobalMode}
                 placeholder="ভোটারের নাম, ভোটার নম্বর, ক্রমিক, পিতা-মাতার নাম বা ঠিকানা দিয়ে খুঁজুন..."
                 className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-50"
               />
@@ -796,10 +839,28 @@ export function VoterSearchWorkspace({
               উপরের বিভাগ, জেলা, উপজেলা, ইউনিয়ন ও ওয়ার্ড ফিল্টার ব্যবহার করুন অথবা সরাসরি ভোটার নম্বর লিখে অনুসন্ধান করুন।
             </p>
           </div>
+        ) : voters.length === 0 ? (
+          <div className="p-12 text-center space-y-2">
+            <Users className="w-8 h-8 text-amber-500 mx-auto" />
+            <h2 className="text-sm font-semibold text-slate-900">
+              {isGlobalMode
+                ? 'এই ভোটার নম্বরে কোনো ভোটার পাওয়া যায়নি'
+                : 'এই ভোটকেন্দ্রে কোনো ভোটার তালিকা পাওয়া যায়নি'}
+            </h2>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {isGlobalMode
+                ? 'ভোটার নম্বরটি সঠিকভাবে লিখেছেন কিনা যাচাই করে আবার অনুসন্ধান করুন।'
+                : `নির্বাচিত কেন্দ্র (${
+                    activeCenter ? getCenterTitle(activeCenter) || selectedCenterId : selectedCenterId
+                  })-এর অধীনে ডাটাবেসে ০টি ভোটার পাওয়া গেছে। অ্যাডমিন প্যানেল থেকে CSV আপলোড সম্পন্ন হয়েছে কিনা নিশ্চিত হয়ে নিন অথবা অন্য কেন্দ্র নির্বাচন করুন।`}
+            </p>
+          </div>
         ) : filteredVoters.length === 0 ? (
           <div className="p-12 text-center space-y-2">
             <Search className="w-8 h-8 text-slate-400 mx-auto" />
-            <h2 className="text-sm font-semibold text-slate-900">কোনো ভোটার পাওয়া যায়নি</h2>
+            <h2 className="text-sm font-semibold text-slate-900">
+              আপনার অনুসন্ধান অনুযায়ী কোনো ভোটার পাওয়া যায়নি
+            </h2>
             <p className="text-xs text-slate-500">
               সার্চ বক্স খালি করে অথবা লিঙ্গ ফিল্টার পরিবর্তন করে পুনরায় চেষ্টা করুন।
             </p>
@@ -863,7 +924,7 @@ export function VoterSearchWorkspace({
                           <div>{voter.name}</div>
                           {isGlobalMode && (
                             <div className="text-[11px] font-normal text-slate-500 mt-0.5">
-                              {voter.centerName}
+                              {getCenterTitle(voter) || '—'}
                             </div>
                           )}
                         </td>

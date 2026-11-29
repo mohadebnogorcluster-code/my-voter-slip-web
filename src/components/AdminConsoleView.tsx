@@ -926,7 +926,9 @@ export function AdminConsoleView({
                     {centers.map((c) => (
                       <tr key={c.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{c.centerName}</div>
+                          <div className="font-semibold text-slate-900">
+                            {c.centerName || c.votingCenter || 'নামহীন কেন্দ্র'}
+                          </div>
                           {c.voterAreaCode && (
                             <div className="text-[11px] font-mono text-slate-500">
                               কোড: {c.voterAreaCode}

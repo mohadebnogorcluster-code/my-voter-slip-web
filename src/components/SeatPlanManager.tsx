@@ -129,7 +129,9 @@ export function SeatPlanManager({
   const sortedCenters = useMemo(
     () =>
       [...centers].sort((a, b) =>
-        (a.voterAreaCode || a.centerName).localeCompare(b.voterAreaCode || b.centerName)
+        (a.voterAreaCode || a.centerName || a.votingCenter || '').localeCompare(
+          b.voterAreaCode || b.centerName || b.votingCenter || ''
+        )
       ),
     [centers]
   );
@@ -275,7 +277,7 @@ export function SeatPlanManager({
         centerId: center.id,
         voterAreaCode: center.voterAreaCode || '',
         ward: center.ward,
-        centerName: center.centerName,
+        centerName: center.centerName || center.votingCenter || '',
         buildingName: buildingName.trim(),
         roomNumber: roomNumber.trim(),
         gender,
@@ -543,7 +545,7 @@ export function SeatPlanManager({
                   {sortedCenters.map((c) => (
                     <option key={c.id} value={c.id}>
                       কোড: {c.voterAreaCode ? toBanglaDigits(c.voterAreaCode) : '—'} (ওয়ার্ড:{' '}
-                      {toBanglaDigits(c.ward)}, {c.centerName})
+                      {toBanglaDigits(c.ward)}, {c.centerName || c.votingCenter || 'নামহীন কেন্দ্র'})
                     </option>
                   ))}
                 </select>

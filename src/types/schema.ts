@@ -22,7 +22,8 @@ export interface PollingCenter {
   upazila: string;
   union: string;
   ward: string;
-  centerName: string;
+  centerName?: string;
+  votingCenter?: string;
   voterAreaCode?: string;
   totalVoters: number;
   maleCount: number;
@@ -40,7 +41,7 @@ export interface VoterRecord {
   upazila: string;
   union: string;
   ward: string;
-  centerName: string;
+  centerName?: string;
   votingCenter?: string;
   voterArea?: string;
   voterAreaCode?: string;

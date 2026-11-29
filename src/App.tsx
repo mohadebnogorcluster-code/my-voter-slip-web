@@ -177,7 +177,11 @@ function PortalShell() {
           id: d.id,
           ...(d.data() as Omit<PollingCenter, 'id'>),
         }));
-        list.sort((a, b) => a.centerName.localeCompare(b.centerName));
+        list.sort((a, b) =>
+          (a.centerName || a.votingCenter || '').localeCompare(
+            b.centerName || b.votingCenter || ''
+          )
+        );
         setCentersList(list);
       } catch {
         if (userRequest?.division && userRequest?.district && userRequest?.upazila) {
@@ -195,7 +199,11 @@ function PortalShell() {
               id: d.id,
               ...(d.data() as Omit<PollingCenter, 'id'>),
             }));
-            list.sort((a, b) => a.centerName.localeCompare(b.centerName));
+            list.sort((a, b) =>
+              (a.centerName || a.votingCenter || '').localeCompare(
+                b.centerName || b.votingCenter || ''
+              )
+            );
             setCentersList(list);
           } catch {
             // Handled inside VoterSearchWorkspace if needed

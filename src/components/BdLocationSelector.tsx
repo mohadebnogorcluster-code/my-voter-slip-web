@@ -405,9 +405,14 @@ export function BdLocationSelector({
     const items: SuggestionItem[] = [];
     scoped
       .slice()
-      .sort((a, b) => a.centerName.localeCompare(b.centerName, 'bn'))
+      .sort((a, b) =>
+        (a.centerName || a.votingCenter || '').localeCompare(
+          b.centerName || b.votingCenter || '',
+          'bn'
+        )
+      )
       .forEach((c) => {
-        const name = normalizeGeoText(c.centerName);
+        const name = normalizeGeoText(c.centerName || c.votingCenter || '');
         if (!name || seen.has(name)) return;
         seen.add(name);
         items.push({
@@ -555,7 +560,7 @@ export function BdLocationSelector({
                         normalizeGeoText(c.union) === pickedUnion &&
                         (!keepWard || normalizeGeoText(c.ward) === normalizeGeoText(keepWard))
                     )
-                    .map((c) => normalizeGeoText(c.centerName))
+                    .map((c) => normalizeGeoText(c.centerName || c.votingCenter || ''))
                 );
                 const keepCenter = validCenters.has(normalizeGeoText(value.centerName))
                   ? value.centerName
@@ -599,12 +604,16 @@ export function BdLocationSelector({
                     normalizeGeoText(c.ward) === pickedWard
                 );
                 const validNames = new Set(
-                  matchingCenters.map((c) => normalizeGeoText(c.centerName))
+                  matchingCenters.map((c) =>
+                    normalizeGeoText(c.centerName || c.votingCenter || '')
+                  )
                 );
                 const keepCenter = validNames.has(normalizeGeoText(value.centerName))
                   ? value.centerName
                   : matchingCenters.length === 1
-                  ? normalizeGeoText(matchingCenters[0].centerName)
+                  ? normalizeGeoText(
+                      matchingCenters[0].centerName || matchingCenters[0].votingCenter || ''
+                    )
                   : '';
 
                 onChange({
@@ -639,9 +648,9 @@ export function BdLocationSelector({
                 const pickedCenter = normalizeGeoText(item.value);
                 const matched = upazilaCenters.find(
                   (c) =>
-                    normalizeGeoText(c.centerName) === pickedCenter &&
+                    normalizeGeoText(c.centerName || c.votingCenter || '') === pickedCenter &&
                     (!value.union ||
-                      normalizeGeoText(c.union) === normalizeGeoText(value.union))
+                      normalizeGeoText(c.union || '') === normalizeGeoText(value.union))
                 );
                 onChange({
                   ...value,
