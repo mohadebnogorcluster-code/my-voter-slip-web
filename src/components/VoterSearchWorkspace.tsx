@@ -18,6 +18,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { PollingCenter, UserRequest, VoterRecord } from '../types/schema';
 import { formatBnNumber, normalizeSearchText, toBanglaDigits } from '../utils/slipHelpers';
+import { normalizeGeoText } from './BdLocationSelector';
 
 interface VoterSearchWorkspaceProps {
   userRequest: UserRequest | null;
@@ -149,33 +150,55 @@ export function VoterSearchWorkspace({
   useEffect(() => {
     if (centers.length === 0 || division || selectedCenterId) return;
     if (userRequest?.division) {
-      const hasDiv = centers.some((c) => c.division === userRequest.division);
-      if (hasDiv) {
-        setDivision(userRequest.division);
-        const hasDist = centers.some(
-          (c) => c.division === userRequest.division && c.district === userRequest.district
-        );
-        if (hasDist) {
-          setDistrict(userRequest.district);
-          const hasUpz = centers.some(
-            (c) =>
-              c.division === userRequest.division &&
-              c.district === userRequest.district &&
-              c.upazila === userRequest.upazila
-          );
-          if (hasUpz) {
-            setUpazila(userRequest.upazila);
-            const matchingCenters = centers.filter(
-              (c) =>
-                c.division === userRequest.division &&
-                c.district === userRequest.district &&
-                c.upazila === userRequest.upazila &&
-                (!userRequest.union || c.union === userRequest.union)
-            );
-            if (matchingCenters.length === 1) {
-              setUnion(matchingCenters[0].union);
-              setWard(matchingCenters[0].ward);
-              setSelectedCenterId(matchingCenters[0].id);
+      const reqDiv = normalizeGeoText(userRequest.division);
+      const reqDist = normalizeGeoText(userRequest.district || '');
+      const reqUpz = normalizeGeoText(userRequest.upazila || '');
+      const reqUnion = normalizeGeoText(userRequest.union || '');
+      const reqWard = normalizeGeoText(userRequest.ward || '');
+      const reqCenter = normalizeGeoText(userRequest.centerName || '');
+
+      const divCenters = centers.filter((c) => normalizeGeoText(c.division) === reqDiv);
+      if (divCenters.length > 0) {
+        setDivision(divCenters[0].division);
+        const distCenters = divCenters.filter((c) => normalizeGeoText(c.district) === reqDist);
+        if (distCenters.length > 0) {
+          setDistrict(distCenters[0].district);
+          const upzCenters = distCenters.filter((c) => normalizeGeoText(c.upazila) === reqUpz);
+          if (upzCenters.length > 0) {
+            setUpazila(upzCenters[0].upazila);
+
+            const unionCenters = reqUnion
+              ? upzCenters.filter((c) => normalizeGeoText(c.union) === reqUnion)
+              : upzCenters;
+
+            if (reqUnion && unionCenters.length > 0) {
+              setUnion(unionCenters[0].union);
+            }
+
+            const wardCenters = reqWard
+              ? unionCenters.filter((c) => normalizeGeoText(c.ward) === reqWard)
+              : unionCenters;
+
+            if (reqWard && wardCenters.length > 0) {
+              setWard(wardCenters[0].ward);
+            }
+
+            const exactCenterMatches = reqCenter
+              ? wardCenters.filter((c) => normalizeGeoText(c.centerName) === reqCenter)
+              : [];
+
+            if (exactCenterMatches.length > 0) {
+              setUnion(exactCenterMatches[0].union);
+              setWard(exactCenterMatches[0].ward);
+              setSelectedCenterId(exactCenterMatches[0].id);
+            } else if (wardCenters.length === 1) {
+              setUnion(wardCenters[0].union);
+              setWard(wardCenters[0].ward);
+              setSelectedCenterId(wardCenters[0].id);
+            } else if (unionCenters.length === 1) {
+              setUnion(unionCenters[0].union);
+              setWard(unionCenters[0].ward);
+              setSelectedCenterId(unionCenters[0].id);
             }
           }
         }

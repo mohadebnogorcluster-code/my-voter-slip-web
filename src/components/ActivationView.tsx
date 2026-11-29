@@ -6,7 +6,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { UserRequest } from '../types/schema';
 import { formatIsoDateShort, getOrCreateWebDeviceId } from '../utils/slipHelpers';
 import { DeveloperFooter, SITE_LOGO_SRC } from './DeveloperFooter';
-import { BdLocationSelector, type BdLocationValue } from './BdLocationSelector';
+import { BdLocationSelector, normalizeGeoText, type BdLocationValue } from './BdLocationSelector';
 import { PublicDemoSection } from './PublicDemoSection';
 
 interface ActivationViewProps {
@@ -78,12 +78,12 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
       userId: user.uid,
       name: name.trim(),
       phone: phone.trim(),
-      division: location.division.trim(),
-      district: location.district.trim(),
-      upazila: location.upazila.trim(),
-      union: location.union.trim(),
-      ward: location.ward.trim(),
-      centerName: location.centerName.trim(),
+      division: normalizeGeoText(location.division),
+      district: normalizeGeoText(location.district),
+      upazila: normalizeGeoText(location.upazila),
+      union: normalizeGeoText(location.union),
+      ward: normalizeGeoText(location.ward),
+      centerName: normalizeGeoText(location.centerName),
       paymentNote: paymentNote.trim(),
       deviceId: safeDeviceId,
       electionNameYear: electionNameYear.trim(),
@@ -308,7 +308,7 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
                   প্রশাসনিক এলাকা ও ভোট কেন্দ্র (অভিন্ন জিপিএস লোকেশন)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  ড্রপডাউন থেকে বিভাগ, জেলা ও উপজেলা নির্বাচন করে ইউনিয়ন, ওয়ার্ড নম্বর ও ভোট কেন্দ্র লিখুন।
+                  বিভাগ, জেলা ও উপজেলা নির্বাচন করলে আপলোডকৃত কেন্দ্রের তালিকা থেকে ইউনিয়ন, ওয়ার্ড ও ভোট কেন্দ্র সাজেশন হিসেবে আসবে; তালিকা না থাকলে নিজে হাতে লিখতে পারবেন।
                 </p>
               </div>
 
@@ -316,6 +316,7 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
                 value={location}
                 onChange={setLocation}
                 requireCenterName={true}
+                enableDynamicCenterSuggestions={true}
               />
 
               <div className="max-w-md">

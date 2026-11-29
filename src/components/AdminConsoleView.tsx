@@ -21,6 +21,9 @@ import {
   Loader2,
   FileSpreadsheet,
   Download,
+  Pencil,
+  X,
+  MapPin,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
@@ -40,7 +43,7 @@ import {
   type ParsedVoterImportRow,
 } from '../utils/csvVoterParser';
 import { downloadBlob } from '../utils/slipCapture';
-import { BdLocationSelector, type BdLocationValue } from './BdLocationSelector';
+import { BdLocationSelector, normalizeGeoText, type BdLocationValue } from './BdLocationSelector';
 import { SeatPlanManager } from './SeatPlanManager';
 
 interface AdminConsoleViewProps {
@@ -86,6 +89,17 @@ export function AdminConsoleView({
   const [statusFilter, setStatusFilter] = useState<'all' | UserRequestStatus>('all');
   const [requestSearch, setRequestSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
+  const [editingRequest, setEditingRequest] = useState<UserRequest | null>(null);
+  const [editLocation, setEditLocation] = useState<BdLocationValue>({
+    division: '',
+    district: '',
+    upazila: '',
+    union: '',
+    ward: '',
+    centerName: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Centers state
   const [centers, setCenters] = useState<PollingCenter[]>([]);
@@ -170,6 +184,61 @@ export function AdminConsoleView({
       handleFirestoreError(err, OperationType.UPDATE, path);
     } finally {
       setUpdatingUid(null);
+    }
+  };
+
+  const openEditRequestModal = (req: UserRequest) => {
+    setEditError(null);
+    setEditingRequest(req);
+    setEditLocation({
+      division: req.division || '',
+      district: req.district || '',
+      upazila: req.upazila || '',
+      union: req.union || '',
+      ward: req.ward || '',
+      centerName: req.centerName || '',
+    });
+  };
+
+  const handleSaveEditedLocation = async (alsoApprove: boolean) => {
+    if (!editingRequest) return;
+    setEditError(null);
+
+    const division = normalizeGeoText(editLocation.division);
+    const district = normalizeGeoText(editLocation.district);
+    const upazila = normalizeGeoText(editLocation.upazila);
+    const union = normalizeGeoText(editLocation.union);
+    const ward = normalizeGeoText(editLocation.ward);
+    const centerName = normalizeGeoText(editLocation.centerName);
+
+    if (!division || !district || !upazila || !union || !ward || !centerName) {
+      setEditError(
+        'অনুগ্রহ করে বিভাগ, জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড এবং ভোট কেন্দ্রের সবগুলো ঘর পূরণ করুন।'
+      );
+      return;
+    }
+
+    setSavingEdit(true);
+    const path = `user_requests/${editingRequest.userId}`;
+    try {
+      await updateDoc(doc(db, 'user_requests', editingRequest.userId), {
+        division,
+        district,
+        upazila,
+        union,
+        ward,
+        centerName,
+        ...(alsoApprove ? { status: 'approved' as const } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      setEditingRequest(null);
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : 'তথ্য সংরক্ষণ করতে সমস্যা হয়েছে।'
+      );
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -606,6 +675,14 @@ export function AdminConsoleView({
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditRequestModal(req)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            এডিট / কেন্দ্র
+                          </button>
                           {req.status !== 'approved' && (
                             <button
                               type="button"
@@ -903,6 +980,110 @@ export function AdminConsoleView({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {editingRequest && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <MapPin className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                    ব্যবহারকারীর এলাকা ও ভোটকেন্দ্র সংশোধন / নির্ধারণ
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    আপলোডকৃত ডাটাবেস থেকে সঠিক কেন্দ্র নির্বাচন করুন অথবা বানান সংশোধন করে সংরক্ষণ করুন।
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRequest(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-500 block">আবেদনকারী</span>
+                  <span className="font-semibold text-slate-900">{editingRequest.name}</span>
+                  <span className="block font-mono text-slate-600">{editingRequest.phone}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">পেমেন্ট নোট</span>
+                  <span className="font-medium text-slate-800 break-words">
+                    {editingRequest.paymentNote || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">বর্তমান অবস্থা</span>
+                  <span className="font-semibold text-slate-900">
+                    {editingRequest.status === 'approved'
+                      ? 'অনুমোদিত'
+                      : editingRequest.status === 'blocked'
+                      ? 'স্থগিত'
+                      : 'অপেক্ষমাণ'}
+                  </span>
+                </div>
+              </div>
+
+              {editError && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              <BdLocationSelector
+                value={editLocation}
+                onChange={setEditLocation}
+                requireCenterName={true}
+                enableDynamicCenterSuggestions={true}
+                preloadedCenters={centers}
+              />
+            </div>
+
+            <div className="px-5 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditingRequest(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => handleSaveEditedLocation(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+              >
+                {savingEdit ? 'সংরক্ষণ হচ্ছে...' : 'তথ্য সংরক্ষণ করুন'}
+              </button>
+              {editingRequest.status !== 'approved' && (
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => handleSaveEditedLocation(true)}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingEdit ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ ও অনুমোদন দিন'}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
