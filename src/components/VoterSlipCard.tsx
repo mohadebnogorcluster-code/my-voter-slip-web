@@ -659,7 +659,10 @@ export function VoterSlipCard({
     <article
       className="slip-card voter-slip-print-exact a4-slip-card relative w-full h-full rounded-[10px] box-border"
       style={{
+        width: '100%',
+        height: '100%',
         aspectRatio: '2 / 3',
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         position: 'relative',
@@ -670,17 +673,21 @@ export function VoterSlipCard({
           'linear-gradient(180deg, #dcfce7 0%, #f0fdf4 26%, #ffffff 50%, #f0fdf4 74%, #bbf7d0 100%)',
         color: '#0f172a',
         border: '2px solid #047857',
+        borderRadius: '10px',
         boxShadow: '0 6px 20px rgba(6, 95, 70, 0.18)',
       }}
     >
       {/* Decorative Lush Green Foliage & Soft Bokeh Accents (SVG Background Layer) */}
       <svg
+        width="100%"
+        height="100%"
         viewBox="0 0 320 480"
         preserveAspectRatio="none"
         aria-hidden="true"
         style={{
           position: 'absolute',
-          inset: 0,
+          left: 0,
+          top: 0,
           width: '100%',
           height: '100%',
           pointerEvents: 'none',
@@ -1633,12 +1640,15 @@ export function VoterSlipCard({
           >
             {/* Flowing Red & Emerald Curved Wave SVG */}
             <svg
+              width="100%"
+              height="100%"
               viewBox="0 0 320 34"
               preserveAspectRatio="none"
               aria-hidden="true"
               style={{
                 position: 'absolute',
-                inset: 0,
+                left: 0,
+                top: 0,
                 width: '100%',
                 height: '100%',
                 pointerEvents: 'none',

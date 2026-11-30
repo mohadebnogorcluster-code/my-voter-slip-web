@@ -338,15 +338,32 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
           </div>
         </div>
 
-        {/* Offscreen High-Resolution Capture Container (Emerald Green Theme, 8cm x 12cm ratio -> 1280x1920 at scale 4) */}
+        {/* Offscreen High-Resolution Capture Container (8cm x 12cm ratio -> 1280x1920 at scale 4) */}
         <div
           aria-hidden="true"
-          className="fixed -left-[9999px] top-0 pointer-events-none opacity-100"
+          style={{
+            position: 'fixed',
+            left: '-9999px',
+            top: '0px',
+            width: '320px',
+            height: '480px',
+            overflow: 'hidden',
+            pointerEvents: 'none',
+            opacity: 1,
+          }}
         >
           <div
             ref={captureRef}
-            className="w-[320px] h-[480px]"
-            style={{ backgroundColor: '#ffffff' }}
+            style={{
+              width: '320px',
+              height: '480px',
+              minWidth: '320px',
+              maxWidth: '320px',
+              minHeight: '480px',
+              maxHeight: '480px',
+              overflow: 'hidden',
+              backgroundColor: '#ffffff',
+            }}
           >
             <VoterSlipCard voter={voter} config={config} compact={false} monochrome={false} />
           </div>

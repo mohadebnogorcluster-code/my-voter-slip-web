@@ -1,4 +1,5 @@
 import html2canvas from 'html2canvas';
+import { toBlob as htmlToImageBlob } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import type { SlipPrintConfig, VoterRecord } from '../types/schema';
 import {
@@ -19,9 +20,14 @@ async function waitForFonts(): Promise<void> {
 
 async function renderElementToCanvas(
   element: HTMLElement,
-  scale = 4
+  scale = 4,
+  fixedSize?: { width: number; height: number }
 ): Promise<HTMLCanvasElement> {
   await waitForFonts();
+
+  const rect = element.getBoundingClientRect();
+  const targetWidth = fixedSize?.width ?? Math.max(Math.round(rect.width), 320);
+  const targetHeight = fixedSize?.height ?? Math.max(Math.round(rect.height), 480);
 
   return html2canvas(element, {
     scale,
@@ -29,7 +35,20 @@ async function renderElementToCanvas(
     allowTaint: false,
     backgroundColor: '#ffffff',
     logging: false,
-    onclone: (clonedDoc) => {
+    ...(fixedSize
+      ? {
+          width: fixedSize.width,
+          height: fixedSize.height,
+          windowWidth: fixedSize.width,
+          windowHeight: fixedSize.height,
+          scrollX: 0,
+          scrollY: 0,
+        }
+      : {
+          width: targetWidth,
+          height: targetHeight,
+        }),
+    onclone: (clonedDoc, clonedElement) => {
       clonedDoc.documentElement.style.color = '#000000';
       clonedDoc.documentElement.style.backgroundColor = '#ffffff';
       clonedDoc.body.style.color = '#000000';
@@ -37,6 +56,15 @@ async function renderElementToCanvas(
       clonedDoc.body.style.letterSpacing = '0px';
       clonedDoc.body.style.wordSpacing = 'normal';
       clonedDoc.body.style.fontFeatureSettings = '"kern" 1, "liga" 1';
+
+      if (fixedSize && clonedElement instanceof HTMLElement) {
+        clonedElement.style.width = `${fixedSize.width}px`;
+        clonedElement.style.height = `${fixedSize.height}px`;
+        clonedElement.style.minWidth = `${fixedSize.width}px`;
+        clonedElement.style.maxWidth = `${fixedSize.width}px`;
+        clonedElement.style.minHeight = `${fixedSize.height}px`;
+        clonedElement.style.maxHeight = `${fixedSize.height}px`;
+      }
 
       const textNodes = clonedDoc.querySelectorAll<HTMLElement>(
         '.slip-card, .slip-card h1, .slip-card h2, .slip-card h3, .slip-card p, .slip-card div, .slip-card span'
@@ -50,7 +78,7 @@ async function renderElementToCanvas(
             '.badge-pill, .slip-header, .serial-badge, .gender-badge, .voter-label-tab, .cand-post-pill, .red-ribbon, .bottom-slogan-pill, .vote-appeal-footer, .corner-badge-pill, .center-badge-pill'
           )
         );
-        node.style.lineHeight = isInsideShape ? '1.25' : '1.4';
+        node.style.lineHeight = isInsideShape ? '1.3' : '1.4';
       });
     },
   });
@@ -60,7 +88,48 @@ export async function captureSlipElementToPngBlob(
   element: HTMLElement,
   scale = 4
 ): Promise<Blob> {
-  const canvas = await renderElementToCanvas(element, scale);
+  await waitForFonts();
+
+  const cardWidth = 320;
+  const cardHeight = 480;
+
+  // Primary: Browser-native SVG foreignObject capture via html-to-image
+  // Produces exact 1280x1920px output matching the live preview pixel-for-pixel
+  const baseOptions = {
+    width: cardWidth,
+    height: cardHeight,
+    pixelRatio: scale,
+    backgroundColor: '#ffffff',
+    cacheBust: true,
+    style: {
+      margin: '0',
+      width: `${cardWidth}px`,
+      height: `${cardHeight}px`,
+      transform: 'none',
+    },
+  };
+
+  try {
+    const blob = await htmlToImageBlob(element, baseOptions);
+    if (blob) return blob;
+  } catch (err) {
+    console.warn('html-to-image primary capture failed, retrying without font fetch:', err);
+    try {
+      const blobNoFont = await htmlToImageBlob(element, {
+        ...baseOptions,
+        skipFonts: true,
+      });
+      if (blobNoFont) return blobNoFont;
+    } catch (err2) {
+      console.warn('html-to-image retry failed, falling back to html2canvas:', err2);
+    }
+  }
+
+  // Fallback: html2canvas locked strictly to 320x480
+  const canvas = await renderElementToCanvas(element, scale, {
+    width: cardWidth,
+    height: cardHeight,
+  });
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) {
