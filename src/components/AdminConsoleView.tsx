@@ -320,23 +320,48 @@ export function AdminConsoleView({
     text: string;
   } | null>(null);
 
-  // Subscribe once to RTDB `users` node
+  // Subscribe once to RTDB `user_requests` and `users` nodes
   useEffect(() => {
+    const reqRef = ref(rtdb, 'user_requests');
     const usersRef = ref(rtdb, 'users');
-    const unsub = onValue(
+    let latestReqs: Record<string, unknown> = {};
+    let latestUsers: Record<string, unknown> = {};
+
+    const updateCombined = () => {
+      const combined = { ...latestUsers, ...latestReqs };
+      const list = parseRtdbUsersSnapshot(combined);
+      setRequests(list);
+      writeCachedUsers(list);
+      setLoadingRequests(false);
+    };
+
+    const unsubReq = onValue(
+      reqRef,
+      (snap) => {
+        latestReqs = snap.val() || {};
+        updateCombined();
+      },
+      (err) => {
+        handleDatabaseError(err, OperationType.LIST, 'user_requests');
+      }
+    );
+
+    const unsubUsers = onValue(
       usersRef,
       (snap) => {
-        const list = parseRtdbUsersSnapshot(snap.val());
-        setRequests(list);
-        writeCachedUsers(list);
-        setLoadingRequests(false);
+        latestUsers = snap.val() || {};
+        updateCombined();
       },
       (err) => {
         setLoadingRequests(false);
         handleDatabaseError(err, OperationType.LIST, 'users');
       }
     );
-    return () => unsub();
+
+    return () => {
+      unsubReq();
+      unsubUsers();
+    };
   }, []);
 
   // Refresh centers from RTDB when standalone or after mutations
@@ -370,11 +395,10 @@ export function AdminConsoleView({
 
   const handleUpdateUserStatus = async (userId: string, status: UserRequestStatus) => {
     setUpdatingUid(userId);
-    const path = `users/${userId}`;
     try {
       const targetReq = requests.find((r) => r.userId === userId);
       const matchedCenter =
-        status === 'approved' && targetReq
+        targetReq
           ? findMatchingCenterForRequest(targetReq, centers)
           : undefined;
 
@@ -382,14 +406,27 @@ export function AdminConsoleView({
         status,
         updatedAt: Date.now(),
       };
-      if (matchedCenter) {
-        updatePayload.centerId = matchedCenter.id;
-        updatePayload.centerName = getPollingCenterLabel(matchedCenter);
+      if (targetReq) {
+        if (targetReq.division) updatePayload.division = targetReq.division;
+        if (targetReq.district) updatePayload.district = targetReq.district;
+        if (targetReq.upazila) updatePayload.upazila = targetReq.upazila;
+        if (targetReq.union) updatePayload.union = targetReq.union;
+        if (targetReq.ward) updatePayload.ward = targetReq.ward;
+        if (matchedCenter) {
+          updatePayload.centerId = matchedCenter.id;
+          updatePayload.centerName = getPollingCenterLabel(matchedCenter);
+        } else if (targetReq.centerName) {
+          updatePayload.centerName = targetReq.centerName;
+          if (targetReq.centerId) updatePayload.centerId = targetReq.centerId;
+        }
       }
 
-      await update(ref(rtdb, path), updatePayload);
+      await Promise.all([
+        update(ref(rtdb, `user_requests/${userId}`), updatePayload).catch(() => {}),
+        update(ref(rtdb, `users/${userId}`), updatePayload).catch(() => {}),
+      ]);
     } catch (err) {
-      handleDatabaseError(err, OperationType.UPDATE, path);
+      handleDatabaseError(err, OperationType.UPDATE, `user_requests/${userId}`);
     } finally {
       setUpdatingUid(null);
     }
@@ -453,7 +490,7 @@ export function AdminConsoleView({
       explicitCenter || findCenterByLocationValue(editLocation, centers);
 
     setSavingEdit(true);
-    const path = `users/${editingRequest.userId}`;
+    const userId = editingRequest.userId;
     try {
       const payload: Record<string, unknown> = {
         division,
@@ -462,17 +499,20 @@ export function AdminConsoleView({
         union,
         ward,
         centerName: matchedCenter ? getPollingCenterLabel(matchedCenter) : centerName,
-        ...(matchedCenter ? { centerId: matchedCenter.id } : {}),
+        centerId: matchedCenter ? matchedCenter.id : (editSelectedCenterId || ''),
         ...(alsoApprove ? { status: 'approved' as const } : {}),
         updatedAt: Date.now(),
       };
-      await update(ref(rtdb, path), payload);
+      await Promise.all([
+        update(ref(rtdb, `user_requests/${userId}`), payload),
+        update(ref(rtdb, `users/${userId}`), payload).catch(() => {}),
+      ]);
       setEditingRequest(null);
     } catch (err) {
       setEditError(
         err instanceof Error ? err.message : 'তথ্য সংরক্ষণ করতে সমস্যা হয়েছে।'
       );
-      handleDatabaseError(err, OperationType.UPDATE, path);
+      handleDatabaseError(err, OperationType.UPDATE, `user_requests/${userId}`);
     } finally {
       setSavingEdit(false);
     }
