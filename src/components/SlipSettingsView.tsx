@@ -49,6 +49,15 @@ export function SlipSettingsView({
     userRequest?.symbolPhotoUrl ?? printConfig.symbolPhotoUrl
   );
   const [footerNote, setFooterNote] = useState(printConfig.footerNote);
+  const [printerNameAddress, setPrinterNameAddress] = useState(
+    userRequest?.printerNameAddress ?? printConfig.printerNameAddress ?? ''
+  );
+  const [printQuantity, setPrintQuantity] = useState(
+    userRequest?.printQuantity ?? printConfig.printQuantity ?? ''
+  );
+  const [printDate, setPrintDate] = useState(
+    userRequest?.printDate ?? printConfig.printDate ?? ''
+  );
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
@@ -82,31 +91,48 @@ export function SlipSettingsView({
       candidatePhotoUrl,
       symbolPhotoUrl,
       footerNote: footerNote.trim(),
+      printerNameAddress: printerNameAddress.trim(),
+      printQuantity: printQuantity.trim(),
+      printDate: printDate.trim(),
     };
     onUpdatePrintConfig(updatedConfig);
     persistLocalPrintConfig(updatedConfig);
 
     if (userRequest) {
       const path = `user_requests/${userId}`;
+      const basePayload = {
+        electionNameYear: electionNameYear.trim(),
+        postName: postName.trim(),
+        candidateName: candidateName.trim(),
+        symbolName: symbolName.trim(),
+        candidatePhotoUrl,
+        symbolPhotoUrl,
+        updatedAt: serverTimestamp(),
+      };
       try {
         await updateDoc(doc(db, 'user_requests', userId), {
-          electionNameYear: electionNameYear.trim(),
-          postName: postName.trim(),
-          candidateName: candidateName.trim(),
-          symbolName: symbolName.trim(),
-          candidatePhotoUrl,
-          symbolPhotoUrl,
-          updatedAt: serverTimestamp(),
+          ...basePayload,
+          printerNameAddress: printerNameAddress.trim(),
+          printQuantity: printQuantity.trim(),
+          printDate: printDate.trim(),
         });
-        setSavedNotice('প্রচারণা স্লিপের ডিফল্ট তথ্য ও ছবি আপনার ক্লাউড প্রোফাইলে সংরক্ষিত হয়েছে।');
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, path);
+        setSavedNotice('প্রচারণা ও প্রিন্টারের তথ্য আপনার ক্লাউড প্রোফাইলে সংরক্ষিত হয়েছে।');
+      } catch {
+        // Fallback if Firestore rules restrict extra printer fields on user_requests
+        try {
+          await updateDoc(doc(db, 'user_requests', userId), basePayload);
+          setSavedNotice(
+            'প্রচারণা তথ্য ক্লাউডে এবং মুদ্রণকারীর তথ্য ব্রাউজারে সংরক্ষিত হয়েছে।'
+          );
+        } catch (fallbackErr) {
+          handleFirestoreError(fallbackErr, OperationType.UPDATE, path);
+        }
       } finally {
         setSaving(false);
       }
     } else {
       setSaving(false);
-      setSavedNotice('প্রচারণা স্লিপের ডিফল্ট তথ্য ও ছবি এই ব্রাউজারে সংরক্ষিত হয়েছে।');
+      setSavedNotice('প্রচারণা ও মুদ্রণকারীর তথ্য এই ব্রাউজারে সংরক্ষিত হয়েছে।');
     }
   };
 
@@ -248,6 +274,50 @@ export function SlipSettingsView({
               placeholder="যেমন: মূল্যবান ভোট ও দোয়া চাই"
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
             />
+          </div>
+
+          <div className="sm:col-span-2 pt-2 border-t border-slate-200">
+            <div className="text-xs font-semibold text-slate-900 mb-2">
+              নির্বাচন কমিশন বাধ্যতামূলক প্রিন্টার্স লাইন (স্লিপের সর্বনিম্ন ফুটার)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  মুদ্রণকারী প্রতিষ্ঠানের নাম ও ঠিকানা
+                </label>
+                <input
+                  type="text"
+                  value={printerNameAddress}
+                  onChange={(e) => setPrinterNameAddress(e.target.value)}
+                  placeholder="যেমন: সাতক্ষীরা ডিজিটাল প্রেস, বড় বাজার, সাতক্ষীরা"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div className="sm:col-span-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  মুদ্রিত কপির সংখ্যা
+                </label>
+                <input
+                  type="text"
+                  value={printQuantity}
+                  onChange={(e) => setPrintQuantity(e.target.value)}
+                  placeholder="যেমন: ৫,০০০ কপি"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  প্রকাশের তারিখ
+                </label>
+                <input
+                  type="text"
+                  value={printDate}
+                  onChange={(e) => setPrintDate(e.target.value)}
+                  placeholder="যেমন: ০৫ ফেব্রুয়ারি ২০২৬"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="border border-slate-200 rounded-lg p-3 flex items-center justify-between gap-3">

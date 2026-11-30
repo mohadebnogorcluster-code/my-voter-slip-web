@@ -49,7 +49,7 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
     const timer = setTimeout(async () => {
       if (!captureRef.current || !active) return;
       try {
-        const blob = await captureSlipElementToPngBlob(captureRef.current, 2.6);
+        const blob = await captureSlipElementToPngBlob(captureRef.current, 4);
         if (active) {
           setPngBlob(blob);
         }
@@ -84,7 +84,7 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
     if (!captureRef.current) return null;
     setGenerating(true);
     try {
-      const fresh = await captureSlipElementToPngBlob(captureRef.current, 2.6);
+      const fresh = await captureSlipElementToPngBlob(captureRef.current, 4);
       setPngBlob(fresh);
       return fresh;
     } catch {
@@ -199,10 +199,10 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
             <Share2 className="w-5 h-5 text-emerald-700 shrink-0" />
             <div>
               <h2 id="share-color-slip-title" className="text-base font-bold text-slate-900">
-                রঙিন ভোটার স্লিপ শেয়ার (১টি স্লিপ)
+                লাল-সবুজ রঙিন ভোটার স্লিপ শেয়ার (৮×১২ সেমি)
               </h2>
               <p className="text-xs text-slate-500">
-                {voter.name} · ভোটার ক্রমিক নম্বর {serialDisplay || '—'} — একসাথে ১টি রঙিন ছবি শেয়ার ও ডাউনলোডের জন্য প্রস্তুত
+                {voter.name} · ভোটার ক্রমিক নং {serialDisplay || '—'} — উচ্চ-রেজল্যুশন PNG ডাউনলোড ও শেয়ারের জন্য প্রস্তুত
               </p>
             </div>
           </div>
@@ -226,11 +226,11 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
               {generating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
-                  <span>রঙিন ছবি প্রস্তুত হচ্ছে...</span>
+                  <span>লাল-সবুজ HD PNG তৈরি হচ্ছে...</span>
                 </>
               ) : pngBlob ? (
                 <span className="text-emerald-700 font-medium">
-                  রঙিন PNG ছবি শেয়ারের জন্য প্রস্তুত
+                  লাল-সবুজ PNG ছবি (১২০০×১৮০০px) প্রস্তুত
                 </span>
               ) : null}
             </div>
@@ -338,12 +338,16 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
           </div>
         </div>
 
-        {/* Offscreen High-Resolution Capture Container (Always Full Color) */}
+        {/* Offscreen High-Resolution Capture Container (Always Full Red-Green Color, 8cm x 12cm ratio -> 1200x1800 at scale 4) */}
         <div
           aria-hidden="true"
           className="fixed -left-[9999px] top-0 pointer-events-none opacity-100"
         >
-          <div ref={captureRef} className="w-[410px] bg-white p-1">
+          <div
+            ref={captureRef}
+            className="w-[300px] h-[450px]"
+            style={{ backgroundColor: '#ffffff' }}
+          >
             <VoterSlipCard voter={voter} config={config} compact={false} monochrome={false} />
           </div>
         </div>

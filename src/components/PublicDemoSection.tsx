@@ -71,7 +71,7 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
     [selectedIds]
   );
 
-  const pages = chunkArray(selectedVoters, 4);
+  const pages = chunkArray(selectedVoters, 6);
 
   const toggleSelect = (voterId: string) => {
     setSelectedIds((prev) =>
@@ -323,22 +323,22 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
           </div>
         </div>
 
-        {/* Live Demo A4 B&W Slip Preview */}
+        {/* Live Demo A4 Landscape B&W Slip Preview (3x2 Grid, up to 6 slips per page) */}
         {selectedVoters.length > 0 ? (
           <div className="print-only-root space-y-4">
             <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
               <span className="font-semibold text-slate-900">
-                ডেমো এ৪ (A4) সাদাকালো স্লিপ প্রিভিউ ({formatBnNumber(selectedVoters.length)}টি নির্বাচিত)
+                ডেমো এ৪ (A4 ল্যান্ডস্কেপ) সাদাকালো স্লিপ প্রিভিউ ({formatBnNumber(selectedVoters.length)}টি নির্বাচিত)
               </span>
-              <span>১, ২, ৩ বা ৪টি স্লিপে একই স্থির আকার বজায় থাকে</span>
+              <span>প্রতি পাতায় ৬টি স্লিপ (৩×২ গ্রিড · প্রতি স্লিপ ৮×১২ সেমি EC মাপ)</span>
             </div>
 
             {pages.map((pageVoters, pageIdx) => (
               <div key={pageIdx} className="a4-page-wrapper space-y-2 print:space-y-0">
-                <div className="a4-page-sheet bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[210mm] p-2.5 sm:p-[6mm] print:p-0">
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 print:gap-[4mm]">
+                <div className="a4-page-sheet a4-slip-bw bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[297mm] p-2.5 sm:p-[5mm] print:p-0">
+                  <div className="a4-landscape-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
                     {pageVoters.map((voter) => (
-                      <div key={voter.id} className="relative">
+                      <div key={voter.id} className="a4-slip-slot relative">
                         <VoterSlipCard
                           voter={voter}
                           config={demoConfig}
@@ -378,7 +378,8 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
             ref={(el) => {
               bwCaptureRefs.current[idx] = el;
             }}
-            className="w-[390px] bg-white p-0.5"
+            className="w-[300px] h-[450px]"
+            style={{ backgroundColor: '#ffffff' }}
           >
             <VoterSlipCard voter={voter} config={demoConfig} compact={true} monochrome={true} />
           </div>

@@ -98,12 +98,15 @@ export interface UserRequest {
   symbolName?: string;
   candidatePhotoUrl?: string;
   symbolPhotoUrl?: string;
+  printerNameAddress?: string;
+  printQuantity?: string;
+  printDate?: string;
   status: UserRequestStatus;
   createdAt: FirestoreDateValue;
   updatedAt: FirestoreDateValue;
 }
 
-export type SlipLayoutMode = '4-up' | '2-up' | '1-up';
+export type SlipLayoutMode = '6-up' | '4-up' | '2-up' | '1-up';
 export type SlipPrintColorMode = 'bw' | 'color';
 
 export interface SlipPrintConfig {
@@ -116,6 +119,9 @@ export interface SlipPrintConfig {
   candidatePhotoUrl: string;
   symbolPhotoUrl: string;
   footerNote: string;
+  printerNameAddress: string;
+  printQuantity: string;
+  printDate: string;
   showFatherMother: boolean;
   showAddress: boolean;
   showCutGuides: boolean;

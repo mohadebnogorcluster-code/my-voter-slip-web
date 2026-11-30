@@ -104,9 +104,28 @@ export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
   return chunks;
 }
 
+export function sanitizeSymbolName(raw?: string | null): string {
+  const cleaned = (raw ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (
+    lower === 'nill' ||
+    lower === 'nil' ||
+    lower === 'null' ||
+    lower === 'none' ||
+    lower === 'n/a' ||
+    lower === 'na' ||
+    lower === '-' ||
+    lower === '—'
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
 export function getSlipsPerPage(_layout?: SlipLayoutMode): number {
-  // Always 4 slips per A4 sheet so 1, 2, or 3 slips preserve exact 2x2 slip size
-  return 4;
+  // Always 6 slips per A4 landscape sheet (3x2 grid) preserving strict EC 8cm x 12cm ratio
+  return 6;
 }
 
 export function buildDefaultPrintConfig(userRequest: UserRequest | null): SlipPrintConfig {
@@ -121,7 +140,7 @@ export function buildDefaultPrintConfig(userRequest: UserRequest | null): SlipPr
   }
 
   return {
-    layout: '4-up',
+    layout: '6-up',
     printColorMode: saved.printColorMode === 'color' ? 'color' : 'bw',
     electionNameYear:
       userRequest?.electionNameYear ||
@@ -129,11 +148,15 @@ export function buildDefaultPrintConfig(userRequest: UserRequest | null): SlipPr
       'ইউনিয়ন পরিষদ নির্বাচন - ২০২৬',
     postName: userRequest?.postName || saved.postName || 'চেয়ারম্যান পদপ্রার্থী',
     candidateName: userRequest?.candidateName || saved.candidateName || '',
-    symbolName: userRequest?.symbolName || saved.symbolName || '',
+    symbolName: sanitizeSymbolName(userRequest?.symbolName ?? saved.symbolName),
     candidatePhotoUrl:
       userRequest?.candidatePhotoUrl || saved.candidatePhotoUrl || '',
     symbolPhotoUrl: userRequest?.symbolPhotoUrl || saved.symbolPhotoUrl || '',
     footerNote: saved.footerNote || 'মূল্যবান ভোট ও দোয়া চাই',
+    printerNameAddress:
+      userRequest?.printerNameAddress || saved.printerNameAddress || '',
+    printQuantity: userRequest?.printQuantity || saved.printQuantity || '',
+    printDate: userRequest?.printDate || saved.printDate || '',
     showFatherMother: saved.showFatherMother ?? true,
     showAddress: saved.showAddress ?? true,
     showCutGuides: saved.showCutGuides ?? true,

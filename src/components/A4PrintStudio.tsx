@@ -59,12 +59,12 @@ export function A4PrintStudio({
 
   const bwCaptureRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  // Fixed 4 slips per A4 page (2x2) so 1, 2, or 3 slips preserve the exact same slip size
-  const pages = chunkArray(voters, 4);
+  // Fixed 6 slips per A4 Landscape page (3x2 grid) preserving strict EC 8cm x 12cm ratio
+  const pages = chunkArray(voters, 6);
   const isMonochrome = config.printColorMode !== 'color';
 
   const updateConfig = (patch: Partial<SlipPrintConfig>) => {
-    const next = { ...config, layout: '4-up' as const, ...patch };
+    const next = { ...config, layout: '6-up' as const, ...patch };
     onChangeConfig(next);
     persistLocalPrintConfig(next);
   };
@@ -88,7 +88,7 @@ export function A4PrintStudio({
   const handleSaveCampaignDefaults = async () => {
     persistLocalPrintConfig(config);
     if (!userRequest) {
-      setSavedMessage('এই ব্রাউজারে স্লিপের ডিফল্ট তথ্য সংরক্ষিত হয়েছে।');
+      setSavedMessage('এই ব্রাউজারে স্লিপ ও প্রিন্টারের ডিফল্ট তথ্য সংরক্ষিত হয়েছে।');
       setTimeout(() => setSavedMessage(null), 3000);
       return;
     }
@@ -96,20 +96,32 @@ export function A4PrintStudio({
     setSavingDefaults(true);
     setSavedMessage(null);
     const path = `user_requests/${userId}`;
+    const basePayload = {
+      electionNameYear: config.electionNameYear.trim(),
+      postName: config.postName.trim(),
+      candidateName: config.candidateName.trim(),
+      symbolName: config.symbolName.trim(),
+      candidatePhotoUrl: config.candidatePhotoUrl,
+      symbolPhotoUrl: config.symbolPhotoUrl,
+      updatedAt: serverTimestamp(),
+    };
     try {
       await updateDoc(doc(db, 'user_requests', userId), {
-        electionNameYear: config.electionNameYear.trim(),
-        postName: config.postName.trim(),
-        candidateName: config.candidateName.trim(),
-        symbolName: config.symbolName.trim(),
-        candidatePhotoUrl: config.candidatePhotoUrl,
-        symbolPhotoUrl: config.symbolPhotoUrl,
-        updatedAt: serverTimestamp(),
+        ...basePayload,
+        printerNameAddress: config.printerNameAddress.trim(),
+        printQuantity: config.printQuantity.trim(),
+        printDate: config.printDate.trim(),
       });
-      setSavedMessage('প্রচারণা স্লিপের তথ্য ও ছবি আপনার অ্যাকাউন্টে সংরক্ষিত হয়েছে।');
+      setSavedMessage('প্রচারণা ও প্রিন্টারের তথ্য আপনার অ্যাকাউন্টে সংরক্ষিত হয়েছে।');
       setTimeout(() => setSavedMessage(null), 3500);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch {
+      try {
+        await updateDoc(doc(db, 'user_requests', userId), basePayload);
+        setSavedMessage('প্রচারণা তথ্য ক্লাউডে এবং প্রিন্টারের তথ্য ব্রাউজারে সংরক্ষিত হয়েছে।');
+        setTimeout(() => setSavedMessage(null), 3500);
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.UPDATE, path);
+      }
     } finally {
       setSavingDefaults(false);
     }
@@ -180,10 +192,10 @@ export function A4PrintStudio({
           </button>
           <div>
             <h1 className="text-base font-semibold text-slate-900">
-              এ৪ (A4) সাদাকালো প্রিন্ট ও পিডিএফ স্টুডিও
+              এ৪ (A4) ল্যান্ডস্কেপ প্রিন্ট ও পিডিএফ স্টুডিও
             </h1>
             <p className="text-xs text-slate-500 tabular-nums">
-              {formatBnNumber(voters.length)}টি ভোটার স্লিপ · {formatBnNumber(pages.length)}টি এ৪ পাতা · প্রতি পাতায় সর্বোচ্চ ৪টি (স্থির আকার)
+              {formatBnNumber(voters.length)}টি ভোটার স্লিপ · {formatBnNumber(pages.length)}টি এ৪ পাতা · প্রতি পাতায় সর্বোচ্চ ৬টি (৮×১২ সেমি EC মাপ)
             </p>
           </div>
         </div>
@@ -232,15 +244,15 @@ export function A4PrintStudio({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left Controls Panel (Hidden when printing) */}
         <aside className="no-print xl:col-span-4 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-          {/* Fixed 4-up & Color Mode info */}
+          {/* Fixed 6-up A4 Landscape & Color Mode info */}
           <div className="space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900">এ৪ প্রিন্ট ও পিডিএফ বিন্যাস</h2>
+            <h2 className="text-sm font-semibold text-slate-900">এ৪ ল্যান্ডস্কেপ প্রিন্ট বিন্যাস</h2>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
               <div className="font-semibold text-slate-900">
-                প্রতি পাতায় ৪টি স্লিপ (২×২ স্থির মাপ)
+                প্রতি পাতায় ৬টি স্লিপ (৩×২ ল্যান্ডস্কেপ · ৮×১২ সেমি)
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                ১, ২ বা ৩টি স্লিপ প্রিন্ট বা PDF ডাউনলোড করলেও প্রতিটি স্লিপের আকার (৯৭ × ১৩৮.৭ মিমি) অপরিবর্তিত থাকবে।
+                নির্বাচন কমিশন ২০২৬ আচরণবিধি অনুযায়ী প্রতিটি স্লিপ ৮×১২ সেমি অনুপাতে থাকবে এবং ১–৬টি স্লিপ একটি A4 ল্যান্ডস্কেপ পাতায় (২৯৭×২১০ মিমি) নিখুঁতভাবে প্রিন্ট ও PDF হবে।
               </p>
             </div>
 
@@ -344,6 +356,51 @@ export function A4PrintStudio({
                   placeholder="যেমন: মূল্যবান ভোট ও দোয়া চাই"
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
+              </div>
+
+              {/* Mandatory Printer's Line Fields */}
+              <div className="pt-2 border-t border-slate-200 space-y-2">
+                <div className="text-[11px] font-semibold text-slate-800">
+                  বাধ্যতামূলক প্রিন্টার্স লাইন (স্লিপ ফুটার)
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    মুদ্রণকারী প্রতিষ্ঠানের নাম ও ঠিকানা
+                  </label>
+                  <input
+                    type="text"
+                    value={config.printerNameAddress}
+                    onChange={(e) => updateConfig({ printerNameAddress: e.target.value })}
+                    placeholder="যেমন: সাতক্ষীরা ডিজিটাল প্রেস, বড় বাজার"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">
+                      মুদ্রিত কপির সংখ্যা
+                    </label>
+                    <input
+                      type="text"
+                      value={config.printQuantity}
+                      onChange={(e) => updateConfig({ printQuantity: e.target.value })}
+                      placeholder="যেমন: ৫,০০০ কপি"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">
+                      প্রকাশের তারিখ
+                    </label>
+                    <input
+                      type="text"
+                      value={config.printDate}
+                      onChange={(e) => updateConfig({ printDate: e.target.value })}
+                      placeholder="যেমন: ০৫ ফেব্রু ২০২৬"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Candidate & Symbol Image Uploaders */}
@@ -475,25 +532,29 @@ export function A4PrintStudio({
           </div>
         </aside>
 
-        {/* Right A4 Sheet Preview & Print Output (Always 2x2 Grid so 1/2/3 slips never change size) */}
+        {/* Right A4 Landscape Sheet Preview & Print Output (3x2 Grid, 6 slips per A4 Landscape page) */}
         <section className="xl:col-span-8 space-y-6">
           <div className="print-only-root space-y-6">
             {pages.map((pageVoters, pageIdx) => (
               <div key={pageIdx} className="a4-page-wrapper space-y-2 print:space-y-0">
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
                   <span className="font-medium">
-                    এ৪ পাতা {formatBnNumber(pageIdx + 1)} / {formatBnNumber(pages.length)} (
-                    {isMonochrome ? 'সাদাকালো প্রিন্ট ও PDF' : 'রঙিন প্রিভিউ'})
+                    এ৪ ল্যান্ডস্কেপ পাতা {formatBnNumber(pageIdx + 1)} / {formatBnNumber(pages.length)} (
+                    {isMonochrome ? 'সাদাকালো প্রিন্ট ও PDF' : 'লাল-সবুজ রঙিন প্রিভিউ'})
                   </span>
                   <span className="tabular-nums">
-                    ২১০ মিমি × ২৯৭ মিমি · ২×২ স্থির মাপ ({formatBnNumber(pageVoters.length)}/৪টি স্লিপ)
+                    ২৯৭ মিমি × ২১০ মিমি · ৩×২ গ্রিড ({formatBnNumber(pageVoters.length)}/৬টি স্লিপ)
                   </span>
                 </div>
 
-                <div className="a4-page-sheet bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[210mm] p-2.5 sm:p-[6mm] print:p-0">
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 print:gap-[4mm]">
+                <div
+                  className={`a4-page-sheet bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[297mm] p-2.5 sm:p-[5mm] print:p-0 ${
+                    isMonochrome ? 'a4-slip-bw' : ''
+                  }`}
+                >
+                  <div className="a4-landscape-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
                     {pageVoters.map((voter) => (
-                      <div key={voter.id} className="relative group">
+                      <div key={voter.id} className="a4-slip-slot relative group">
                         <VoterSlipCard
                           voter={voter}
                           config={config}
@@ -505,7 +566,7 @@ export function A4PrintStudio({
                             type="button"
                             onClick={() => onShareVoter(voter)}
                             className="no-print absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-white bg-emerald-700/95 rounded-md shadow-sm hover:bg-emerald-800 transition-opacity cursor-pointer"
-                            title="এই স্লিপটি রঙিন ছবি হিসেবে শেয়ার করুন"
+                            title="এই স্লিপটি লাল-সবুজ রঙিন PNG হিসেবে শেয়ার করুন"
                           >
                             <Share2 className="w-3 h-3" />
                             রঙিন শেয়ার
@@ -521,7 +582,7 @@ export function A4PrintStudio({
         </section>
       </div>
 
-      {/* Offscreen Monochrome Capture Nodes for Direct B&W A4 PDF Export */}
+      {/* Offscreen Monochrome Capture Nodes for Direct B&W A4 Landscape PDF Export */}
       <div
         aria-hidden="true"
         className="no-print fixed -left-[9999px] top-0 pointer-events-none"
@@ -532,7 +593,8 @@ export function A4PrintStudio({
             ref={(el) => {
               bwCaptureRefs.current[idx] = el;
             }}
-            className="w-[390px] bg-white p-0.5"
+            className="w-[300px] h-[450px]"
+            style={{ backgroundColor: '#ffffff' }}
           >
             <VoterSlipCard voter={voter} config={config} compact={true} monochrome={true} />
           </div>
