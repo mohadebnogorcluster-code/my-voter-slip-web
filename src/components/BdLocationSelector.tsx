@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { get, ref } from 'firebase/database';
 import { ChevronDown, Loader2, X } from 'lucide-react';
-import { db } from '../firebase';
+import { rtdb } from '../firebase';
 import {
   getDistrictsByDivision,
   getDivisionNames,
   getUpazilasByDistrict,
 } from '../data/bangladeshGeo';
 import type { PollingCenter } from '../types/schema';
+import {
+  buildCentersList,
+  parseRtdbVotersSnapshot,
+  readCachedCenters,
+  writeCachedCenters,
+} from '../utils/rtdbHelpers';
 
 export interface BdLocationValue {
   division: string;
@@ -261,68 +267,47 @@ export function BdLocationSelector({
       ? [value.upazila, ...upazilas]
       : upazilas;
 
-  const [fetchedUpazilaCenters, setFetchedUpazilaCenters] = useState<PollingCenter[]>([]);
+  const [fetchedAllCenters, setFetchedAllCenters] = useState<PollingCenter[]>(() =>
+    readCachedCenters()
+  );
   const [loadingCenters, setLoadingCenters] = useState(false);
 
-  // Query Firebase `centers_list` for the chosen Division/District/Upazila when dynamic mode is active
+  // Fetch RTDB centers once when dynamic suggestions are active and preloadedCenters is absent
   useEffect(() => {
-    if (!enableDynamicCenterSuggestions) {
-      setFetchedUpazilaCenters([]);
-      return;
-    }
-
-    if (preloadedCenters) {
-      // Use preloaded centers directly (no extra Firestore reads needed)
-      return;
-    }
-
-    const div = normalizeGeoText(value.division);
-    const dist = normalizeGeoText(value.district);
-    const upz = normalizeGeoText(value.upazila);
-
-    if (!div || !dist || !upz) {
-      setFetchedUpazilaCenters([]);
+    if (!enableDynamicCenterSuggestions || preloadedCenters) {
       return;
     }
 
     let active = true;
-    async function loadUpazilaCenters() {
+    async function loadRtdbCentersOnce() {
       setLoadingCenters(true);
       try {
-        const snap = await getDocs(
-          query(
-            collection(db, 'centers_list'),
-            where('division', '==', div),
-            where('district', '==', dist),
-            where('upazila', '==', upz)
-          )
+        const [centersSnap, votersSnap] = await Promise.all([
+          get(ref(rtdb, 'settings/centers')),
+          get(ref(rtdb, 'voters')),
+        ]);
+        if (!active) return;
+        const parsedVoters = parseRtdbVotersSnapshot(
+          votersSnap.exists() ? votersSnap.val() : null
         );
-        if (!active) return;
-        const rows: PollingCenter[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PollingCenter, 'id'>),
-        }));
-        setFetchedUpazilaCenters(rows);
+        const merged = buildCentersList(
+          parsedVoters,
+          centersSnap.exists() ? centersSnap.val() : null
+        );
+        setFetchedAllCenters(merged);
+        writeCachedCenters(merged);
       } catch {
-        // Fallback silently to manual text input if rules restrict unapproved reads or offline
-        if (!active) return;
-        setFetchedUpazilaCenters([]);
+        // Keep cached centers or fallback gracefully to manual text inputs
       } finally {
         if (active) setLoadingCenters(false);
       }
     }
 
-    loadUpazilaCenters();
+    loadRtdbCentersOnce();
     return () => {
       active = false;
     };
-  }, [
-    enableDynamicCenterSuggestions,
-    preloadedCenters,
-    value.division,
-    value.district,
-    value.upazila,
-  ]);
+  }, [enableDynamicCenterSuggestions, preloadedCenters]);
 
   const upazilaCenters = useMemo(() => {
     if (!enableDynamicCenterSuggestions) return [];
@@ -331,19 +316,17 @@ export function BdLocationSelector({
     const upz = normalizeGeoText(value.upazila);
     if (!div || !dist || !upz) return [];
 
-    if (preloadedCenters) {
-      return preloadedCenters.filter(
-        (c) =>
-          normalizeGeoText(c.division) === div &&
-          normalizeGeoText(c.district) === dist &&
-          normalizeGeoText(c.upazila) === upz
-      );
-    }
-    return fetchedUpazilaCenters;
+    const source = preloadedCenters ?? fetchedAllCenters;
+    return source.filter(
+      (c) =>
+        normalizeGeoText(c.division) === div &&
+        normalizeGeoText(c.district) === dist &&
+        normalizeGeoText(c.upazila) === upz
+    );
   }, [
     enableDynamicCenterSuggestions,
     preloadedCenters,
-    fetchedUpazilaCenters,
+    fetchedAllCenters,
     value.division,
     value.district,
     value.upazila,

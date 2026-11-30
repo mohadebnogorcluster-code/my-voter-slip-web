@@ -1,11 +1,11 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
-import type { FirestoreErrorInfo } from '../firebase';
+import type { DatabaseErrorInfo } from '../firebase';
 
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
-  firestoreInfo: FirestoreErrorInfo | null;
+  dbInfo: DatabaseErrorInfo | null;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -17,16 +17,16 @@ export class ErrorBoundary extends React.Component<
     this.state = {
       hasError: false,
       errorMessage: '',
-      firestoreInfo: null,
+      dbInfo: null,
     };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let parsed: FirestoreErrorInfo | null = null;
+    let parsed: DatabaseErrorInfo | null = null;
     try {
       const candidate = JSON.parse(error.message);
       if (candidate && typeof candidate === 'object' && 'operationType' in candidate) {
-        parsed = candidate as FirestoreErrorInfo;
+        parsed = candidate as DatabaseErrorInfo;
       }
     } catch {
       parsed = null;
@@ -37,12 +37,12 @@ export class ErrorBoundary extends React.Component<
       errorMessage: parsed
         ? parsed.error
         : error.message || 'একটি অপ্রত্যাশিত ত্রুটি ঘটেছে।',
-      firestoreInfo: parsed,
+      dbInfo: parsed,
     };
   }
 
   handleReset = () => {
-    this.setState({ hasError: false, errorMessage: '', firestoreInfo: null });
+    this.setState({ hasError: false, errorMessage: '', dbInfo: null });
     window.location.reload();
   };
 
@@ -65,11 +65,11 @@ export class ErrorBoundary extends React.Component<
               </div>
             </div>
 
-            {this.state.firestoreInfo && (
+            {this.state.dbInfo && (
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs font-mono text-slate-700 space-y-1">
-                <div>অপারেশন: {this.state.firestoreInfo.operationType}</div>
-                <div>পাথ: {this.state.firestoreInfo.path ?? 'প্রযোজ্য নয়'}</div>
-                <div>ব্যবহারকারী: {this.state.firestoreInfo.authInfo.email ?? 'সাইন আউট'}</div>
+                <div>অপারেশন: {this.state.dbInfo.operationType}</div>
+                <div>পাথ: {this.state.dbInfo.path ?? 'প্রযোজ্য নয়'}</div>
+                <div>ব্যবহারকারী: {this.state.dbInfo.authInfo.email ?? 'সাইন আউট'}</div>
               </div>
             )}
 

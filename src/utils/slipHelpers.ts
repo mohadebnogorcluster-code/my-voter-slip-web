@@ -1,5 +1,5 @@
 import type {
-  FirestoreDateValue,
+  DatabaseDateValue,
   SlipLayoutMode,
   SlipPrintConfig,
   UserRequest,
@@ -171,24 +171,22 @@ export function persistLocalPrintConfig(config: SlipPrintConfig): void {
   }
 }
 
-export function toFirestoreMillis(value: FirestoreDateValue): number {
+export function toTimestampMillis(value: DatabaseDateValue): number {
   if (!value) return 0;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
   if (typeof value === 'string') {
     const ms = Date.parse(value);
     return Number.isNaN(ms) ? 0 : ms;
   }
-  if (typeof value === 'object') {
-    if ('toMillis' in value && typeof value.toMillis === 'function') {
-      return value.toMillis();
-    }
-    if ('seconds' in value && typeof value.seconds === 'number') {
-      return value.seconds * 1000;
-    }
+  if (typeof value === 'object' && 'seconds' in value && typeof value.seconds === 'number') {
+    return value.seconds * 1000;
   }
   return 0;
 }
 
-export function formatIsoDateShort(value: FirestoreDateValue): string {
+export function formatIsoDateShort(value: DatabaseDateValue): string {
   if (!value) return '—';
   if (typeof value === 'string') {
     const parsed = new Date(value);
@@ -199,7 +197,7 @@ export function formatIsoDateShort(value: FirestoreDateValue): string {
       day: 'numeric',
     });
   }
-  const ms = toFirestoreMillis(value);
+  const ms = toTimestampMillis(value);
   if (ms <= 0) return 'এইমাত্র';
   return new Date(ms).toLocaleDateString('bn-BD', {
     year: 'numeric',

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { get, ref } from 'firebase/database';
 import {
   Search,
   Printer,
@@ -15,13 +15,28 @@ import {
   Building2,
   Share2,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type { PollingCenter, UserRequest, VoterRecord } from '../types/schema';
-import { formatBnNumber, normalizeSearchText, toBanglaDigits } from '../utils/slipHelpers';
+import {
+  banglaToEnglishDigits,
+  formatBnNumber,
+  normalizeSearchText,
+  toBanglaDigits,
+} from '../utils/slipHelpers';
+import {
+  buildCentersList,
+  parseRtdbVotersSnapshot,
+  readCachedCenters,
+  readCachedVoters,
+  writeCachedCenters,
+  writeCachedVoters,
+} from '../utils/rtdbHelpers';
 import { normalizeGeoText } from './BdLocationSelector';
 
 interface VoterSearchWorkspaceProps {
   userRequest: UserRequest | null;
+  allVoters?: VoterRecord[];
+  centersList?: PollingCenter[];
   queuedIds: Set<string>;
   onToggleQueue: (voter: VoterRecord) => void;
   onAddManyToQueue: (voters: VoterRecord[]) => void;
@@ -49,6 +64,8 @@ function getCenterTitle(item: { centerName?: string; votingCenter?: string }): s
 
 export function VoterSearchWorkspace({
   userRequest,
+  allVoters: externalVoters,
+  centersList: externalCenters,
   queuedIds,
   onToggleQueue,
   onAddManyToQueue,
@@ -61,8 +78,15 @@ export function VoterSearchWorkspace({
   onOpenSeatPlanModal,
   canManageSeatPlan = false,
 }: VoterSearchWorkspaceProps) {
-  const [centers, setCenters] = useState<PollingCenter[]>([]);
-  const [loadingCenters, setLoadingCenters] = useState(true);
+  const hasExternalData = externalVoters !== undefined;
+
+  const [localVoters, setLocalVoters] = useState<VoterRecord[]>(() =>
+    externalVoters ?? readCachedVoters()
+  );
+  const [localCenters, setLocalCenters] = useState<PollingCenter[]>(() =>
+    externalCenters ?? readCachedCenters()
+  );
+  const [loadingCenters, setLoadingCenters] = useState(!hasExternalData);
   const [centersError, setCentersError] = useState<string | null>(null);
 
   const [division, setDivision] = useState('');
@@ -72,7 +96,6 @@ export function VoterSearchWorkspace({
   const [ward, setWard] = useState('');
   const [selectedCenterId, setSelectedCenterId] = useState('');
 
-  const [voters, setVoters] = useState<VoterRecord[]>([]);
   const [loadingVoters, setLoadingVoters] = useState(false);
   const [votersError, setVotersError] = useState<string | null>(null);
 
@@ -84,99 +107,68 @@ export function VoterSearchWorkspace({
   const [rangeEnd, setRangeEnd] = useState('');
 
   const [globalVoterNo, setGlobalVoterNo] = useState('');
+  const [submittedGlobalNo, setSubmittedGlobalNo] = useState('');
   const [globalSearching, setGlobalSearching] = useState(false);
   const [isGlobalMode, setIsGlobalMode] = useState(false);
 
   const autoAppliedKeyRef = useRef<string>('');
 
-  // Load polling centers directory
+  const allVotersSource = externalVoters ?? localVoters;
+  const centers = useMemo(() => {
+    if (externalCenters && externalCenters.length > 0) return externalCenters;
+    if (externalVoters) return buildCentersList(externalVoters);
+    return localCenters;
+  }, [externalCenters, externalVoters, localCenters]);
+
+  // Fallback single RTDB fetch when used standalone without external App state props
   useEffect(() => {
+    if (hasExternalData) {
+      setLoadingCenters(false);
+      return;
+    }
+
     let active = true;
-
-    async function fetchCenters() {
+    async function fetchRtdbSnapshot() {
       setLoadingCenters(true);
+      setLoadingVoters(true);
       setCentersError(null);
+      setVotersError(null);
       try {
-        const snap = await getDocs(collection(db, 'centers_list'));
+        const [centersSnap, votersSnap] = await Promise.all([
+          get(ref(rtdb, 'settings/centers')),
+          get(ref(rtdb, 'voters')),
+        ]);
         if (!active) return;
-        const list: PollingCenter[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PollingCenter, 'id'>),
-        }));
-        list.sort((a, b) => getCenterTitle(a).localeCompare(getCenterTitle(b)));
-        setCenters(list);
-        onCentersLoaded?.(list);
-      } catch (err) {
-        // Fallback: first try assigned centerId doc directly, then user's scoped area
-        if (userRequest?.centerId) {
-          try {
-            const directSnap = await getDoc(doc(db, 'centers_list', userRequest.centerId));
-            if (!active) return;
-            if (directSnap.exists()) {
-              const singleList: PollingCenter[] = [
-                {
-                  id: directSnap.id,
-                  ...(directSnap.data() as Omit<PollingCenter, 'id'>),
-                },
-              ];
-              setCenters(singleList);
-              onCentersLoaded?.(singleList);
-              setLoadingCenters(false);
-              return;
-            }
-          } catch {
-            // Continue to area-scoped query fallback
-          }
-        }
 
-        if (userRequest?.division && userRequest?.district && userRequest?.upazila) {
-          try {
-            const scopedQ = query(
-              collection(db, 'centers_list'),
-              where('division', '==', userRequest.division),
-              where('district', '==', userRequest.district),
-              where('upazila', '==', userRequest.upazila)
-            );
-            const scopedSnap = await getDocs(scopedQ);
-            if (!active) return;
-            const list: PollingCenter[] = scopedSnap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<PollingCenter, 'id'>),
-            }));
-            list.sort((a, b) => getCenterTitle(a).localeCompare(getCenterTitle(b)));
-            setCenters(list);
-            onCentersLoaded?.(list);
-          } catch (scopedErr) {
-            if (!active) return;
-            setCentersError(
-              scopedErr instanceof Error
-                ? scopedErr.message
-                : 'ভোটকেন্দ্রের তালিকা লোড করা যায়নি।'
-            );
-            handleFirestoreError(scopedErr, OperationType.LIST, 'centers_list');
-          }
-        } else {
-          if (!active) return;
-          setCentersError(
-            err instanceof Error ? err.message : 'ভোটকেন্দ্রের তালিকা লোড করা যায়নি।'
-          );
-          handleFirestoreError(err, OperationType.LIST, 'centers_list');
-        }
+        const parsedVoters = parseRtdbVotersSnapshot(votersSnap.val());
+        const builtCenters = buildCentersList(parsedVoters, centersSnap.val());
+        setLocalVoters(parsedVoters);
+        setLocalCenters(builtCenters);
+        writeCachedVoters(parsedVoters);
+        writeCachedCenters(builtCenters);
+        onCentersLoaded?.(builtCenters);
+        onVotersUpdated?.(parsedVoters);
+      } catch (err) {
+        if (!active) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'ভোটকেন্দ্র ও ভোটারের তালিকা লোড করা যায়নি।';
+        setCentersError(msg);
+        handleDatabaseError(err, OperationType.LIST, 'voters');
       } finally {
-        if (active) setLoadingCenters(false);
+        if (active) {
+          setLoadingCenters(false);
+          setLoadingVoters(false);
+        }
       }
     }
 
-    fetchCenters();
+    fetchRtdbSnapshot();
     return () => {
       active = false;
     };
-  }, [
-    userRequest?.centerId,
-    userRequest?.division,
-    userRequest?.district,
-    userRequest?.upazila,
-  ]);
+  }, [hasExternalData, refreshKey]);
 
   // Auto-select assigned center once centers load (matching centerId first, then normalized centerName)
   useEffect(() => {
@@ -371,79 +363,57 @@ export function VoterSearchWorkspace({
     [centers, selectedCenterId]
   );
 
-  // Fetch voters when a center is selected
+  // Derive voters cleanly from preloaded/cached RTDB voters list (zero duplicate network reads)
   useEffect(() => {
-    if (!selectedCenterId) {
-      if (!isGlobalMode) setVoters([]);
-      return;
-    }
-
-    let active = true;
-    setIsGlobalMode(false);
-
-    async function fetchVotersByCenter() {
-      setLoadingVoters(true);
-      setVotersError(null);
+    if (selectedCenterId) {
+      setIsGlobalMode(false);
+      setSubmittedGlobalNo('');
       setPage(1);
-      try {
-        const q = query(
-          collection(db, 'voters_data'),
-          where('centerId', '==', selectedCenterId)
-        );
-        const snap = await getDocs(q);
-        if (!active) return;
-        const rows: VoterRecord[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<VoterRecord, 'id'>),
-        }));
-        rows.sort((a, b) => (a.serialNumeric ?? 0) - (b.serialNumeric ?? 0));
-        setVoters(rows);
-        onVotersUpdated?.(rows);
-      } catch (err) {
-        if (!active) return;
-        setVotersError(
-          err instanceof Error
-            ? err.message
-            : 'এই ভোটকেন্দ্রের ভোটার তালিকা লোড করা যায়নি।'
-        );
-        handleFirestoreError(err, OperationType.LIST, `voters_data?centerId=${selectedCenterId}`);
-      } finally {
-        if (active) setLoadingVoters(false);
-      }
     }
+  }, [selectedCenterId]);
 
-    fetchVotersByCenter();
-    return () => {
-      active = false;
-    };
-  }, [selectedCenterId, refreshKey]);
+  const voters = useMemo(() => {
+    if (isGlobalMode && submittedGlobalNo) {
+      const targetNorm = banglaToEnglishDigits(submittedGlobalNo.trim());
+      return allVotersSource
+        .filter((v) => {
+          const vNo = banglaToEnglishDigits((v.voterNo || '').trim());
+          return vNo === targetNorm || (v.voterNo || '').trim() === submittedGlobalNo.trim();
+        })
+        .sort((a, b) => (a.serialNumeric ?? 0) - (b.serialNumeric ?? 0));
+    }
+    if (!selectedCenterId) return [];
+    return allVotersSource
+      .filter((v) => v.centerId === selectedCenterId)
+      .sort((a, b) => (a.serialNumeric ?? 0) - (b.serialNumeric ?? 0));
+  }, [allVotersSource, selectedCenterId, isGlobalMode, submittedGlobalNo]);
 
   const handleGlobalVoterLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = globalVoterNo.trim();
     if (!trimmed) return;
 
-    setGlobalSearching(true);
     setVotersError(null);
     setIsGlobalMode(true);
     setSelectedCenterId('');
     setPage(1);
 
-    try {
-      const q = query(collection(db, 'voters_data'), where('voterNo', '==', trimmed));
-      const snap = await getDocs(q);
-      const rows: VoterRecord[] = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<VoterRecord, 'id'>),
-      }));
-      rows.sort((a, b) => (a.serialNumeric ?? 0) - (b.serialNumeric ?? 0));
-      setVoters(rows);
-    } catch (err) {
-      setVotersError(err instanceof Error ? err.message : 'ভোটার নম্বর অনুসন্ধান ব্যর্থ হয়েছে।');
-      handleFirestoreError(err, OperationType.LIST, `voters_data?voterNo=${trimmed}`);
-    } finally {
-      setGlobalSearching(false);
+    if (!hasExternalData && allVotersSource.length === 0) {
+      setGlobalSearching(true);
+      try {
+        const snap = await get(ref(rtdb, 'voters'));
+        const parsed = parseRtdbVotersSnapshot(snap.val());
+        setLocalVoters(parsed);
+        writeCachedVoters(parsed);
+      } catch (err) {
+        setVotersError(err instanceof Error ? err.message : 'ভোটার নম্বর অনুসন্ধান ব্যর্থ হয়েছে।');
+        handleDatabaseError(err, OperationType.LIST, 'voters');
+      } finally {
+        setGlobalSearching(false);
+      }
     }
+
+    setSubmittedGlobalNo(trimmed);
   };
 
   const resetAreaFilters = () => {
@@ -454,7 +424,7 @@ export function VoterSearchWorkspace({
     setWard('');
     setSelectedCenterId('');
     setIsGlobalMode(false);
-    setVoters([]);
+    setSubmittedGlobalNo('');
   };
 
   // Client-side instant filtering across Bangla & English text
@@ -685,7 +655,11 @@ export function VoterSearchWorkspace({
             <select
               value={selectedCenterId}
               disabled={loadingCenters}
-              onChange={(e) => setSelectedCenterId(e.target.value)}
+              onChange={(e) => {
+                setIsGlobalMode(false);
+                setSubmittedGlobalNo('');
+                setSelectedCenterId(e.target.value);
+              }}
               className="w-full px-2.5 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
             >
               <option value="">

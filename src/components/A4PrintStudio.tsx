@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { ref, update } from 'firebase/database';
 import {
   Printer,
   Trash2,
@@ -13,7 +13,7 @@ import {
   Share2,
   Loader2,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type {
   SlipPrintColorMode,
   SlipPrintConfig,
@@ -87,15 +87,8 @@ export function A4PrintStudio({
 
   const handleSaveCampaignDefaults = async () => {
     persistLocalPrintConfig(config);
-    if (!userRequest) {
-      setSavedMessage('এই ব্রাউজারে স্লিপ ও প্রিন্টারের ডিফল্ট তথ্য সংরক্ষিত হয়েছে।');
-      setTimeout(() => setSavedMessage(null), 3000);
-      return;
-    }
-
     setSavingDefaults(true);
     setSavedMessage(null);
-    const path = `user_requests/${userId}`;
     const basePayload = {
       electionNameYear: config.electionNameYear.trim(),
       postName: config.postName.trim(),
@@ -103,25 +96,21 @@ export function A4PrintStudio({
       symbolName: config.symbolName.trim(),
       candidatePhotoUrl: config.candidatePhotoUrl,
       symbolPhotoUrl: config.symbolPhotoUrl,
-      updatedAt: serverTimestamp(),
+      footerNote: config.footerNote.trim(),
+      printerNameAddress: config.printerNameAddress.trim(),
+      printQuantity: config.printQuantity.trim(),
+      printDate: config.printDate.trim(),
+      updatedAt: Date.now(),
     };
     try {
-      await updateDoc(doc(db, 'user_requests', userId), {
-        ...basePayload,
-        printerNameAddress: config.printerNameAddress.trim(),
-        printQuantity: config.printQuantity.trim(),
-        printDate: config.printDate.trim(),
-      });
-      setSavedMessage('প্রচারণা ও প্রিন্টারের তথ্য আপনার অ্যাকাউন্টে সংরক্ষিত হয়েছে।');
-      setTimeout(() => setSavedMessage(null), 3500);
-    } catch {
-      try {
-        await updateDoc(doc(db, 'user_requests', userId), basePayload);
-        setSavedMessage('প্রচারণা তথ্য ক্লাউডে এবং প্রিন্টারের তথ্য ব্রাউজারে সংরক্ষিত হয়েছে।');
-        setTimeout(() => setSavedMessage(null), 3500);
-      } catch (fallbackErr) {
-        handleFirestoreError(fallbackErr, OperationType.UPDATE, path);
+      await update(ref(rtdb, 'settings/slipConfig'), basePayload);
+      if (userRequest) {
+        await update(ref(rtdb, `users/${userId}`), basePayload);
       }
+      setSavedMessage('প্রচারণা ও প্রিন্টারের তথ্য Realtime Database-এ সংরক্ষিত হয়েছে।');
+      setTimeout(() => setSavedMessage(null), 3500);
+    } catch (err) {
+      handleDatabaseError(err, OperationType.UPDATE, 'settings/slipConfig');
     } finally {
       setSavingDefaults(false);
     }

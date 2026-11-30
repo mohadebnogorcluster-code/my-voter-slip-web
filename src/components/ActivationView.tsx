@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { ref, set, update } from 'firebase/database';
 import type { User } from 'firebase/auth';
 import { CheckCircle2, Clock, Ban, LogOut, Send, AlertCircle, Sparkles } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type { UserRequest } from '../types/schema';
 import { formatIsoDateShort, getOrCreateWebDeviceId } from '../utils/slipHelpers';
 import { DeveloperFooter, SITE_LOGO_SRC } from './DeveloperFooter';
@@ -64,7 +64,7 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
     }
 
     setSubmitting(true);
-    const path = `user_requests/${user.uid}`;
+    const path = `users/${user.uid}`;
 
     const existingDeviceId = (existingRequest?.deviceId ?? '').trim();
     const resolvedDeviceId =
@@ -74,8 +74,10 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
         ? resolvedDeviceId
         : `web-${resolvedDeviceId}`.padEnd(8, '0');
 
+    const nowMs = Date.now();
     const baseFields = {
       userId: user.uid,
+      email: user.email ?? '',
       name: name.trim(),
       phone: phone.trim(),
       division: normalizeGeoText(location.division),
@@ -91,16 +93,16 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
       candidateName: candidateName.trim(),
       symbolName: symbolName.trim(),
       status: 'pending' as const,
-      updatedAt: serverTimestamp(),
+      updatedAt: nowMs,
     };
 
     try {
       if (existingRequest) {
-        await updateDoc(doc(db, 'user_requests', user.uid), baseFields);
+        await update(ref(rtdb, path), baseFields);
       } else {
-        await setDoc(doc(db, 'user_requests', user.uid), {
+        await set(ref(rtdb, path), {
           ...baseFields,
-          createdAt: serverTimestamp(),
+          createdAt: nowMs,
         });
       }
       setFeedback({
@@ -111,7 +113,7 @@ export function ActivationView({ user, existingRequest, onSignOut }: ActivationV
       });
       setEditingPending(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleDatabaseError(error, OperationType.WRITE, path);
     } finally {
       setSubmitting(false);
     }

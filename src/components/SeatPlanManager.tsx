@@ -1,16 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
+import { get, push, ref, remove, set, update } from 'firebase/database';
 import {
   Building2,
   Save,
@@ -22,18 +11,25 @@ import {
   Loader2,
   Plus,
 } from 'lucide-react';
-import { db } from '../firebase';
+import { rtdb } from '../firebase';
 import type { PollingCenter, SeatPlanRecord, VoterRecord } from '../types/schema';
 import {
   formatBnNumber,
   matchesGenderLabel,
   parseSerialNumber,
   toBanglaDigits,
-  toFirestoreMillis,
+  toTimestampMillis,
 } from '../utils/slipHelpers';
+import {
+  parseRtdbVotersSnapshot,
+  readCachedSeatPlans,
+  writeCachedSeatPlans,
+} from '../utils/rtdbHelpers';
 
 interface SeatPlanManagerProps {
   centers: PollingCenter[];
+  allVoters?: VoterRecord[];
+  seatPlans?: SeatPlanRecord[];
   currentUserId: string;
   defaultCenterId?: string;
   isModalOpen: boolean;
@@ -43,29 +39,10 @@ interface SeatPlanManagerProps {
   showTable?: boolean;
 }
 
-const LOCAL_SEAT_PLANS_KEY = 'voterslip_seat_plans_cache_v1';
-
-function readLocalSeatPlans(): SeatPlanRecord[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_SEAT_PLANS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SeatPlanRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalSeatPlans(plans: SeatPlanRecord[]): void {
-  try {
-    localStorage.setItem(LOCAL_SEAT_PLANS_KEY, JSON.stringify(plans));
-  } catch {
-    // Ignore quota errors
-  }
-}
-
 export function SeatPlanManager({
   centers,
+  allVoters,
+  seatPlans: externalSeatPlans,
   currentUserId,
   defaultCenterId,
   isModalOpen,
@@ -74,8 +51,10 @@ export function SeatPlanManager({
   onSeatPlanUpdated,
   showTable = true,
 }: SeatPlanManagerProps) {
-  const [plans, setPlans] = useState<SeatPlanRecord[]>(() => readLocalSeatPlans());
-  const [loadingPlans, setLoadingPlans] = useState(true);
+  const [plans, setPlans] = useState<SeatPlanRecord[]>(
+    () => externalSeatPlans ?? readCachedSeatPlans()
+  );
+  const [loadingPlans, setLoadingPlans] = useState(!externalSeatPlans);
   const [editingPlan, setEditingPlan] = useState<SeatPlanRecord | null>(null);
 
   // Modal Form State
@@ -92,6 +71,47 @@ export function SeatPlanManager({
     null
   );
 
+  // Sync with parent-provided seatPlans if available
+  useEffect(() => {
+    if (externalSeatPlans) {
+      setPlans(externalSeatPlans);
+      setLoadingPlans(false);
+    }
+  }, [externalSeatPlans]);
+
+  // Otherwise fetch seat plans once cleanly on mount
+  useEffect(() => {
+    if (externalSeatPlans !== undefined) return;
+    let active = true;
+
+    async function loadSeatPlansOnce() {
+      setLoadingPlans(true);
+      try {
+        const snap = await get(ref(rtdb, 'settings/seatPlans'));
+        if (!active) return;
+        if (snap.exists() && typeof snap.val() === 'object') {
+          const list: SeatPlanRecord[] = Object.entries(
+            snap.val() as Record<string, SeatPlanRecord>
+          ).map(([id, p]) => ({ ...p, id: p.id || id }));
+          list.sort((a, b) => toTimestampMillis(b.updatedAt) - toTimestampMillis(a.updatedAt));
+          setPlans(list);
+          writeCachedSeatPlans(list);
+        } else {
+          setPlans([]);
+        }
+      } catch {
+        if (active) setPlans(readCachedSeatPlans());
+      } finally {
+        if (active) setLoadingPlans(false);
+      }
+    }
+
+    loadSeatPlansOnce();
+    return () => {
+      active = false;
+    };
+  }, [externalSeatPlans]);
+
   // Sync default center selection when modal opens for a new entry
   useEffect(() => {
     if (isModalOpen && !editingPlan) {
@@ -102,29 +122,6 @@ export function SeatPlanManager({
       }
     }
   }, [isModalOpen, editingPlan, defaultCenterId, centers, selectedCenterId]);
-
-  // Listen to seat_plans collection in Firestore with graceful localStorage fallback
-  useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, 'seat_plans'),
-      (snap) => {
-        const list: SeatPlanRecord[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<SeatPlanRecord, 'id'>),
-        }));
-        list.sort((a, b) => toFirestoreMillis(b.updatedAt) - toFirestoreMillis(a.updatedAt));
-        setPlans(list);
-        writeLocalSeatPlans(list);
-        setLoadingPlans(false);
-      },
-      () => {
-        // Fallback to localStorage cache if seat_plans rules are not configured yet
-        setPlans(readLocalSeatPlans());
-        setLoadingPlans(false);
-      }
-    );
-    return () => unsub();
-  }, []);
 
   const sortedCenters = useMemo(
     () =>
@@ -165,28 +162,24 @@ export function SeatPlanManager({
   };
 
   async function fetchCenterVoters(center: PollingCenter): Promise<VoterRecord[]> {
-    const byCenterSnap = await getDocs(
-      query(collection(db, 'voters_data'), where('centerId', '==', center.id))
-    );
-    if (!byCenterSnap.empty) {
-      return byCenterSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<VoterRecord, 'id'>),
-      }));
-    }
-    if (center.voterAreaCode) {
-      const byCodeSnap = await getDocs(
-        query(
-          collection(db, 'voters_data'),
-          where('voterAreaCode', '==', center.voterAreaCode)
-        )
+    if (allVoters && allVoters.length > 0) {
+      return allVoters.filter(
+        (v) =>
+          v.centerId === center.id ||
+          (center.voterAreaCode && v.voterAreaCode === center.voterAreaCode)
       );
-      return byCodeSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<VoterRecord, 'id'>),
-      }));
     }
-    return [];
+    const snap = await get(ref(rtdb, `voters/${center.id}`));
+    if (snap.exists()) {
+      return parseRtdbVotersSnapshot({ [center.id]: snap.val() });
+    }
+    const rootSnap = await get(ref(rtdb, 'voters'));
+    if (!rootSnap.exists()) return [];
+    return parseRtdbVotersSnapshot(rootSnap.val()).filter(
+      (v) =>
+        v.centerId === center.id ||
+        (center.voterAreaCode && v.voterAreaCode === center.voterAreaCode)
+    );
   }
 
   const handleSaveSeatPlan = async (e: React.FormEvent) => {
@@ -220,6 +213,7 @@ export function SeatPlanManager({
     setSaving(true);
     try {
       const centerVoters = await fetchCenterVoters(center);
+      const multiPathUpdates: Record<string, unknown> = {};
 
       // If editing an existing plan whose range/gender/center changed, clear old assignments first
       if (editingPlan) {
@@ -228,24 +222,19 @@ export function SeatPlanManager({
           oldCenter && oldCenter.id !== center.id
             ? await fetchCenterVoters(oldCenter)
             : centerVoters;
-        const toClear = oldCenterVoters.filter((v) => {
+
+        oldCenterVoters.forEach((v) => {
           const sn = v.serialNumeric || parseSerialNumber(v.voterSerial || v.serialNo);
-          return (
+          if (
             sn >= editingPlan.startSerial &&
             sn <= editingPlan.endSerial &&
             matchesGenderLabel(v.gender, editingPlan.gender)
-          );
+          ) {
+            const path = v.rtdbPath || `voters/${v.centerId}/${v.id}`;
+            multiPathUpdates[`${path}/buildingName`] = '';
+            multiPathUpdates[`${path}/roomNumber`] = '';
+          }
         });
-        for (let i = 0; i < toClear.length; i += 400) {
-          const clearBatch = writeBatch(db);
-          toClear.slice(i, i + 400).forEach((v) => {
-            clearBatch.update(doc(db, 'voters_data', v.id), {
-              buildingName: '',
-              roomNumber: '',
-            });
-          });
-          await clearBatch.commit();
-        }
       }
 
       // Match voters by area code / center, gender, and serial range
@@ -258,20 +247,19 @@ export function SeatPlanManager({
         );
       });
 
-      // Batch update all matching voters in voters_data
-      for (let i = 0; i < matchedVoters.length; i += 400) {
-        const batch = writeBatch(db);
-        matchedVoters.slice(i, i + 400).forEach((v) => {
-          batch.update(doc(db, 'voters_data', v.id), {
-            buildingName: buildingName.trim(),
-            roomNumber: roomNumber.trim(),
-          });
-        });
-        await batch.commit();
+      matchedVoters.forEach((v) => {
+        const path = v.rtdbPath || `voters/${v.centerId}/${v.id}`;
+        multiPathUpdates[`${path}/buildingName`] = buildingName.trim();
+        multiPathUpdates[`${path}/roomNumber`] = roomNumber.trim();
+      });
+
+      if (Object.keys(multiPathUpdates).length > 0) {
+        await update(ref(rtdb), multiPathUpdates);
       }
 
-      const planId = editingPlan?.id || doc(collection(db, 'seat_plans')).id;
-      const nowIso = new Date().toISOString();
+      const planId =
+        editingPlan?.id || push(ref(rtdb, 'settings/seatPlans')).key || `sp_${Date.now()}`;
+      const nowMs = Date.now();
       const planRecord: SeatPlanRecord = {
         id: planId,
         centerId: center.id,
@@ -285,23 +273,15 @@ export function SeatPlanManager({
         endSerial: maxSerial,
         updatedCount: matchedVoters.length,
         createdByUid: editingPlan?.createdByUid || currentUserId,
-        createdAt: editingPlan?.createdAt || nowIso,
-        updatedAt: nowIso,
+        createdAt: editingPlan?.createdAt || nowMs,
+        updatedAt: nowMs,
       };
 
-      // Persist seat plan summary in Firestore (with local fallback if rules reject seat_plans)
-      try {
-        await setDoc(doc(db, 'seat_plans', planId), {
-          ...planRecord,
-          createdAt: editingPlan ? editingPlan.createdAt : serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } catch {
-        const current = readLocalSeatPlans().filter((p) => p.id !== planId);
-        const next = [planRecord, ...current];
-        setPlans(next);
-        writeLocalSeatPlans(next);
-      }
+      await set(ref(rtdb, `settings/seatPlans/${planId}`), planRecord);
+
+      const nextPlans = [planRecord, ...plans.filter((p) => p.id !== planId)];
+      setPlans(nextPlans);
+      writeCachedSeatPlans(nextPlans);
 
       setFeedback({
         type: 'success',
@@ -339,34 +319,29 @@ export function SeatPlanManager({
       const center = centers.find((c) => c.id === plan.centerId);
       if (center) {
         const centerVoters = await fetchCenterVoters(center);
-        const matched = centerVoters.filter((v) => {
+        const multiPathUpdates: Record<string, unknown> = {};
+        centerVoters.forEach((v) => {
           const sn = v.serialNumeric || parseSerialNumber(v.voterSerial || v.serialNo);
-          return (
+          if (
             sn >= plan.startSerial &&
             sn <= plan.endSerial &&
             matchesGenderLabel(v.gender, plan.gender)
-          );
+          ) {
+            const path = v.rtdbPath || `voters/${v.centerId}/${v.id}`;
+            multiPathUpdates[`${path}/buildingName`] = '';
+            multiPathUpdates[`${path}/roomNumber`] = '';
+          }
         });
-        for (let i = 0; i < matched.length; i += 400) {
-          const batch = writeBatch(db);
-          matched.slice(i, i + 400).forEach((v) => {
-            batch.update(doc(db, 'voters_data', v.id), {
-              buildingName: '',
-              roomNumber: '',
-            });
-          });
-          await batch.commit();
+        if (Object.keys(multiPathUpdates).length > 0) {
+          await update(ref(rtdb), multiPathUpdates);
         }
       }
 
-      try {
-        await deleteDoc(doc(db, 'seat_plans', plan.id));
-      } catch {
-        const next = plans.filter((p) => p.id !== plan.id);
-        setPlans(next);
-        writeLocalSeatPlans(next);
-      }
+      await remove(ref(rtdb, `settings/seatPlans/${plan.id}`));
 
+      const next = plans.filter((p) => p.id !== plan.id);
+      setPlans(next);
+      writeCachedSeatPlans(next);
       onSeatPlanUpdated?.(plan.centerId);
     } catch (err) {
       setFeedback({
@@ -387,112 +362,112 @@ export function SeatPlanManager({
       {/* Saved Seat Plans Table Section */}
       {showTable && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <Building2 className="w-5 h-5 text-[#0B6E5C] shrink-0" />
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                সংরক্ষিত কেন্দ্রভিত্তিক আসন বিন্যাস
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                এখানে সংরক্ষিত ভবন ও কক্ষ নম্বর ভোটার স্লিপে স্বয়ংক্রিয়ভাবে যুক্ত হয়।
+          <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <Building2 className="w-5 h-5 text-[#0B6E5C] shrink-0" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  সংরক্ষিত কেন্দ্রভিত্তিক আসন বিন্যাস
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  এখানে সংরক্ষিত ভবন ও কক্ষ নম্বর ভোটার স্লিপে স্বয়ংক্রিয়ভাবে যুক্ত হয়।
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleOpenNew}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B6E5C] rounded-full hover:bg-[#09594b] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              নতুন আসন বিন্যাস যোগ করুন
+            </button>
+          </div>
+
+          {loadingPlans ? (
+            <div className="p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
+              <Loader2 className="w-5 h-5 animate-spin text-[#0B6E5C]" />
+              আসন বিন্যাস লোড হচ্ছে...
+            </div>
+          ) : plans.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <Building2 className="w-8 h-8 text-slate-300 mx-auto" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                এখনো কোনো আসন বিন্যাস সংরক্ষণ করা হয়নি
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                কেন্দ্রের ভবনের নাম, কক্ষ নম্বর ও ক্রমিক রেঞ্জ নির্ধারণ করতে উপরের বাটনে ক্লিক করুন।
               </p>
             </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleOpenNew}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B6E5C] rounded-full hover:bg-[#09594b] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            নতুন আসন বিন্যাস যোগ করুন
-          </button>
-        </div>
-
-        {loadingPlans ? (
-          <div className="p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
-            <Loader2 className="w-5 h-5 animate-spin text-[#0B6E5C]" />
-            আসন বিন্যাস লোড হচ্ছে...
-          </div>
-        ) : plans.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <Building2 className="w-8 h-8 text-slate-300 mx-auto" />
-            <h3 className="text-sm font-semibold text-slate-900">
-              এখনো কোনো আসন বিন্যাস সংরক্ষণ করা হয়নি
-            </h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              কেন্দ্রের ভবনের নাম, কক্ষ নম্বর ও ক্রমিক রেঞ্জ নির্ধারণ করতে উপরের বাটনে ক্লিক করুন।
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                  <th className="py-2.5 px-4">এলাকা কোড ও কেন্দ্র</th>
-                  <th className="py-2.5 px-3">ভবনের নাম</th>
-                  <th className="py-2.5 px-3">কক্ষ নম্বর</th>
-                  <th className="py-2.5 px-3">লিঙ্গ</th>
-                  <th className="py-2.5 px-3">ক্রমিক রেঞ্জ</th>
-                  <th className="py-2.5 px-3 text-right">হালনাগাদকৃত ভোটার</th>
-                  <th className="py-2.5 px-4 text-right">পদক্ষেপ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 text-xs">
-                {plans.map((plan) => (
-                  <tr key={plan.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-900">{plan.centerName}</div>
-                      <div className="text-[11px] text-slate-500">
-                        কোড: {plan.voterAreaCode ? toBanglaDigits(plan.voterAreaCode) : '—'} ·
-                        ওয়ার্ড: {toBanglaDigits(plan.ward)}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 font-medium text-slate-900">
-                      {plan.buildingName}
-                    </td>
-                    <td className="py-3 px-3 font-bold text-slate-900 tabular-nums">
-                      {toBanglaDigits(plan.roomNumber)}
-                    </td>
-                    <td className="py-3 px-3 text-slate-700">{plan.gender}</td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-slate-700">
-                      {toBanglaDigits(plan.startSerial)} – {toBanglaDigits(plan.endSerial)}
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums font-medium text-slate-800">
-                      {formatBnNumber(plan.updatedCount)} জন
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleEditPlan(plan)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#0B6E5C] bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          এডিট
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deletingPlanId === plan.id}
-                          onClick={() => handleDeletePlan(plan)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          {deletingPlanId === plan.id ? 'মুছছে...' : 'ডিলিট'}
-                        </button>
-                      </div>
-                    </td>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                    <th className="py-2.5 px-4">এলাকা কোড ও কেন্দ্র</th>
+                    <th className="py-2.5 px-3">ভবনের নাম</th>
+                    <th className="py-2.5 px-3">কক্ষ নম্বর</th>
+                    <th className="py-2.5 px-3">লিঙ্গ</th>
+                    <th className="py-2.5 px-3">ক্রমিক রেঞ্জ</th>
+                    <th className="py-2.5 px-3 text-right">হালনাগাদকৃত ভোটার</th>
+                    <th className="py-2.5 px-4 text-right">পদক্ষেপ</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-xs">
+                  {plans.map((plan) => (
+                    <tr key={plan.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">{plan.centerName}</div>
+                        <div className="text-[11px] text-slate-500">
+                          কোড: {plan.voterAreaCode ? toBanglaDigits(plan.voterAreaCode) : '—'} ·
+                          ওয়ার্ড: {toBanglaDigits(plan.ward)}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-medium text-slate-900">
+                        {plan.buildingName}
+                      </td>
+                      <td className="py-3 px-3 font-bold text-slate-900 tabular-nums">
+                        {toBanglaDigits(plan.roomNumber)}
+                      </td>
+                      <td className="py-3 px-3 text-slate-700">{plan.gender}</td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-slate-700">
+                        {toBanglaDigits(plan.startSerial)} – {toBanglaDigits(plan.endSerial)}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums font-medium text-slate-800">
+                        {formatBnNumber(plan.updatedCount)} জন
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleEditPlan(plan)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#0B6E5C] bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            এডিট
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingPlanId === plan.id}
+                            onClick={() => handleDeletePlan(plan)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            {deletingPlanId === plan.id ? 'মুছছে...' : 'ডিলিট'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
 
-      {/* Seat Plan Modal Dialog (Matching Screenshot 2 Design) */}
+      {/* Seat Plan Modal Dialog */}
       {isModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[1px] flex items-center justify-center p-4"
@@ -501,7 +476,6 @@ export function SeatPlanManager({
           aria-labelledby="seat-plan-modal-title"
         >
           <div className="w-full max-w-md bg-[#F6F2F8] border border-slate-200 rounded-[28px] p-6 sm:p-7 shadow-xl space-y-5">
-            {/* Modal Title */}
             <div className="flex items-center gap-3">
               <Building2 className="w-6 h-6 text-[#0B6E5C] shrink-0" />
               <h2
@@ -530,7 +504,6 @@ export function SeatPlanManager({
             )}
 
             <form onSubmit={handleSaveSeatPlan} className="space-y-4">
-              {/* Voter Area Code Dropdown */}
               <div className="relative">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   ভোটার এলাকা কোড নির্বাচন করুন *
@@ -551,7 +524,6 @@ export function SeatPlanManager({
                 </select>
               </div>
 
-              {/* Building Name */}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   ভবনের নাম
@@ -566,7 +538,6 @@ export function SeatPlanManager({
                 />
               </div>
 
-              {/* Room Number */}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   কক্ষ নম্বর
@@ -581,7 +552,6 @@ export function SeatPlanManager({
                 />
               </div>
 
-              {/* Gender Selection Pill Buttons */}
               <div className="space-y-1.5">
                 <span className="block text-sm font-medium text-slate-800">
                   লিঙ্গ নির্বাচন করুন:
@@ -607,7 +577,6 @@ export function SeatPlanManager({
                 </div>
               </div>
 
-              {/* Serial Number Range */}
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -639,7 +608,6 @@ export function SeatPlanManager({
                 </div>
               </div>
 
-              {/* Bottom Action Row: বাতিল — সংরক্ষণ করুন */}
               <div className="pt-2 flex items-center justify-between gap-4">
                 <button
                   type="button"
@@ -667,7 +635,6 @@ export function SeatPlanManager({
               </div>
             </form>
 
-            {/* Bottom Right Close Button */}
             <div className="pt-1 flex justify-end">
               <button
                 type="button"

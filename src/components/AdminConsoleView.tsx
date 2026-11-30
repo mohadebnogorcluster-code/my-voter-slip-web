@@ -1,16 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
+import { get, onValue, ref, remove, set, update } from 'firebase/database';
 import {
   CheckCircle2,
   Ban,
@@ -26,17 +15,28 @@ import {
   X,
   MapPin,
 } from 'lucide-react';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type {
   PollingCenter,
+  SeatPlanRecord,
   UserRequest,
   UserRequestStatus,
+  VoterRecord,
 } from '../types/schema';
 import {
   formatBnNumber,
   formatIsoDateShort,
-  toFirestoreMillis,
+  toTimestampMillis,
 } from '../utils/slipHelpers';
+import {
+  buildCentersList,
+  parseRtdbUsersSnapshot,
+  parseRtdbVotersSnapshot,
+  readCachedCenters,
+  readCachedUsers,
+  writeCachedCenters,
+  writeCachedUsers,
+} from '../utils/rtdbHelpers';
 import {
   buildDeterministicCenterId,
   parseSerialInteger,
@@ -51,6 +51,9 @@ import { SeatPlanManager } from './SeatPlanManager';
 
 interface AdminConsoleViewProps {
   adminUid: string;
+  allVoters?: VoterRecord[];
+  centersList?: PollingCenter[];
+  seatPlans?: SeatPlanRecord[];
   onCentersLoaded?: (centers: PollingCenter[]) => void;
   onSeatPlanUpdated?: (centerId: string) => void;
 }
@@ -149,15 +152,20 @@ function findCenterByLocationValue(
 
 export function AdminConsoleView({
   adminUid,
+  allVoters,
+  centersList: externalCenters,
+  seatPlans,
   onCentersLoaded,
   onSeatPlanUpdated,
 }: AdminConsoleViewProps) {
   const [activeTab, setActiveTab] = useState<'requests' | 'centers' | 'seatPlans'>('requests');
   const [seatPlanModalOpen, setSeatPlanModalOpen] = useState(false);
 
-  // User Requests state
-  const [requests, setRequests] = useState<UserRequest[]>([]);
-  const [loadingRequests, setLoadingRequests] = useState(true);
+  // User Requests state (`users` node in RTDB)
+  const [requests, setRequests] = useState<UserRequest[]>(() => readCachedUsers());
+  const [loadingRequests, setLoadingRequests] = useState(
+    () => readCachedUsers().length === 0
+  );
   const [statusFilter, setStatusFilter] = useState<'all' | UserRequestStatus>('all');
   const [requestSearch, setRequestSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
@@ -175,10 +183,19 @@ export function AdminConsoleView({
   const [editError, setEditError] = useState<string | null>(null);
 
   // Centers state
-  const [centers, setCenters] = useState<PollingCenter[]>([]);
-  const [loadingCenters, setLoadingCenters] = useState(true);
+  const [localCenters, setLocalCenters] = useState<PollingCenter[]>(
+    () => externalCenters ?? readCachedCenters()
+  );
+  const [loadingCenters, setLoadingCenters] = useState(!externalCenters);
   const [deletingCenterId, setDeletingCenterId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const centers = useMemo(() => {
+    const source = externalCenters ?? localCenters;
+    return [...source].sort(
+      (a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt)
+    );
+  }, [externalCenters, localCenters]);
 
   // Import state (CSV primary + optional JSON fallback)
   const [showImporter, setShowImporter] = useState(false);
@@ -201,53 +218,57 @@ export function AdminConsoleView({
     text: string;
   } | null>(null);
 
-  // Subscribe to user_requests
+  // Subscribe once to RTDB `users` node
   useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, 'user_requests'),
+    const usersRef = ref(rtdb, 'users');
+    const unsub = onValue(
+      usersRef,
       (snap) => {
-        const list: UserRequest[] = snap.docs.map((d) => ({
-          ...(d.data() as UserRequest),
-          userId: d.id,
-        }));
-        list.sort((a, b) => toFirestoreMillis(b.updatedAt) - toFirestoreMillis(a.updatedAt));
+        const list = parseRtdbUsersSnapshot(snap.val());
         setRequests(list);
+        writeCachedUsers(list);
         setLoadingRequests(false);
       },
       (err) => {
         setLoadingRequests(false);
-        handleFirestoreError(err, OperationType.LIST, 'user_requests');
+        handleDatabaseError(err, OperationType.LIST, 'users');
       }
     );
     return () => unsub();
   }, []);
 
-  // Load centers list
+  // Refresh centers from RTDB when standalone or after mutations
   const refreshCenters = async () => {
     setLoadingCenters(true);
     try {
-      const snap = await getDocs(collection(db, 'centers_list'));
-      const list: PollingCenter[] = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<PollingCenter, 'id'>),
-      }));
-      list.sort((a, b) => toFirestoreMillis(b.createdAt) - toFirestoreMillis(a.createdAt));
-      setCenters(list);
+      const [centersSnap, votersSnap] = await Promise.all([
+        get(ref(rtdb, 'settings/centers')),
+        get(ref(rtdb, 'voters')),
+      ]);
+      const parsedVoters = parseRtdbVotersSnapshot(votersSnap.val());
+      const list = buildCentersList(parsedVoters, centersSnap.val());
+      list.sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
+      setLocalCenters(list);
+      writeCachedCenters(list);
       onCentersLoaded?.(list);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'centers_list');
+      handleDatabaseError(err, OperationType.LIST, 'settings/centers');
     } finally {
       setLoadingCenters(false);
     }
   };
 
   useEffect(() => {
+    if (externalCenters !== undefined) {
+      setLoadingCenters(false);
+      return;
+    }
     refreshCenters();
-  }, []);
+  }, [externalCenters !== undefined]);
 
   const handleUpdateUserStatus = async (userId: string, status: UserRequestStatus) => {
     setUpdatingUid(userId);
-    const path = `user_requests/${userId}`;
+    const path = `users/${userId}`;
     try {
       const targetReq = requests.find((r) => r.userId === userId);
       const matchedCenter =
@@ -257,16 +278,16 @@ export function AdminConsoleView({
 
       const updatePayload: Record<string, unknown> = {
         status,
-        updatedAt: serverTimestamp(),
+        updatedAt: Date.now(),
       };
       if (matchedCenter) {
         updatePayload.centerId = matchedCenter.id;
         updatePayload.centerName = getPollingCenterLabel(matchedCenter);
       }
 
-      await updateDoc(doc(db, 'user_requests', userId), updatePayload);
+      await update(ref(rtdb, path), updatePayload);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      handleDatabaseError(err, OperationType.UPDATE, path);
     } finally {
       setUpdatingUid(null);
     }
@@ -330,7 +351,7 @@ export function AdminConsoleView({
       explicitCenter || findCenterByLocationValue(editLocation, centers);
 
     setSavingEdit(true);
-    const path = `user_requests/${editingRequest.userId}`;
+    const path = `users/${editingRequest.userId}`;
     try {
       const payload: Record<string, unknown> = {
         division,
@@ -341,15 +362,15 @@ export function AdminConsoleView({
         centerName: matchedCenter ? getPollingCenterLabel(matchedCenter) : centerName,
         ...(matchedCenter ? { centerId: matchedCenter.id } : {}),
         ...(alsoApprove ? { status: 'approved' as const } : {}),
-        updatedAt: serverTimestamp(),
+        updatedAt: Date.now(),
       };
-      await updateDoc(doc(db, 'user_requests', editingRequest.userId), payload);
+      await update(ref(rtdb, path), payload);
       setEditingRequest(null);
     } catch (err) {
       setEditError(
         err instanceof Error ? err.message : 'তথ্য সংরক্ষণ করতে সমস্যা হয়েছে।'
       );
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      handleDatabaseError(err, OperationType.UPDATE, path);
     } finally {
       setSavingEdit(false);
     }
@@ -358,22 +379,33 @@ export function AdminConsoleView({
   const handleDeleteCenter = async (centerId: string) => {
     setDeletingCenterId(centerId);
     try {
-      const votersSnap = await getDocs(
-        query(collection(db, 'voters_data'), where('centerId', '==', centerId))
-      );
-      const docs = votersSnap.docs;
-      for (let i = 0; i < docs.length; i += 400) {
-        const batch = writeBatch(db);
-        docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
-        await batch.commit();
+      const deleteTasks: Promise<void>[] = [
+        remove(ref(rtdb, `voters/${centerId}`)),
+        remove(ref(rtdb, `settings/centers/${centerId}`)),
+      ];
+
+      // Also clean up any flat legacy `voters/{voterId}` paths if present
+      if (allVoters && allVoters.length > 0) {
+        const flatUpdates: Record<string, null> = {};
+        allVoters.forEach((v) => {
+          if (
+            v.centerId === centerId &&
+            v.rtdbPath &&
+            !v.rtdbPath.startsWith(`voters/${centerId}/`)
+          ) {
+            flatUpdates[v.rtdbPath] = null;
+          }
+        });
+        if (Object.keys(flatUpdates).length > 0) {
+          deleteTasks.push(update(ref(rtdb), flatUpdates));
+        }
       }
-      const centerBatch = writeBatch(db);
-      centerBatch.delete(doc(db, 'centers_list', centerId));
-      await centerBatch.commit();
+
+      await Promise.all(deleteTasks);
       setConfirmDeleteId(null);
       await refreshCenters();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `centers_list/${centerId}`);
+      handleDatabaseError(err, OperationType.DELETE, `voters/${centerId}`);
     } finally {
       setDeletingCenterId(null);
     }
@@ -500,16 +532,17 @@ export function AdminConsoleView({
         safeWard,
         safeCenterName
       );
-      const centerRef = doc(db, 'centers_list', centerId);
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(centerId)) {
         throw new Error('অবৈধ centerId তৈরি হয়েছে।');
       }
 
       let maleCount = 0;
       let femaleCount = 0;
-      const voterCreatedTimestamp = serverTimestamp();
+      const nowTimestamp = Date.now();
 
-      const voterPayloads = parsedRows.map((row, idx) => {
+      const votersMap: Record<string, Record<string, unknown>> = {};
+
+      parsedRows.forEach((row, idx) => {
         const centerIndex = idx + 1;
         // Preserve exact voterSerial from "ভোটার ক্রমিক" column; never overwrite with centerIndex
         const rawVoterSerial = cleanStr(row.voterSerial ?? row.serialNo, 40);
@@ -547,7 +580,7 @@ export function AdminConsoleView({
           dateOfBirth: cleanStr(row.dateOfBirth, 60),
           address: cleanStr(row.address, 300),
           occupation: cleanStr(row.occupation, 120),
-          createdAt: voterCreatedTimestamp,
+          createdAt: nowTimestamp,
         };
 
         const rowVoterArea = cleanStr(row.voterArea, 180);
@@ -560,82 +593,44 @@ export function AdminConsoleView({
           voterDoc.voterAreaCode = rowAreaCode;
         }
 
-        return voterDoc;
+        const voterKey = `v_${String(centerIndex).padStart(5, '0')}`;
+        votersMap[voterKey] = voterDoc;
       });
 
-      const existingCenterSnap = await getDoc(centerRef);
+      const existingCenterSnap = await get(ref(rtdb, `settings/centers/${centerId}`));
+      const existingData = existingCenterSnap.val() as Record<string, unknown> | null;
+      const createdAt =
+        existingData && existingData.createdAt ? existingData.createdAt : nowTimestamp;
 
-      if (existingCenterSnap.exists()) {
-        // Re-uploading to an existing deterministic centerId: clear previous voters for this centerId first
-        const oldVotersSnap = await getDocs(
-          query(collection(db, 'voters_data'), where('centerId', '==', centerId))
-        );
-        const oldDocs = oldVotersSnap.docs;
-        for (let i = 0; i < oldDocs.length; i += 400) {
-          const delBatch = writeBatch(db);
-          oldDocs.slice(i, i + 400).forEach((d) => delBatch.delete(d.ref));
-          await delBatch.commit();
-        }
-
-        const updateCenterPayload: Record<string, unknown> = {
-          division: safeDivision,
-          district: safeDistrict,
-          upazila: safeUpazila,
-          union: safeUnion,
-          ward: safeWard,
-          centerName: safeCenterName,
-          totalVoters: Math.trunc(voterPayloads.length),
-          maleCount: Math.trunc(maleCount),
-          femaleCount: Math.trunc(femaleCount),
-          uploadedByUid: currentUid,
-          updatedAt: serverTimestamp(),
-        };
-        if (safeFormAreaCode) {
-          updateCenterPayload.voterAreaCode = safeFormAreaCode;
-        }
-        await updateDoc(centerRef, updateCenterPayload);
-      } else {
-        // Use the exact same serverTimestamp() reference so createdAt == updatedAt in Firestore Rules
-        const centerTimestamp = serverTimestamp();
-        const centerPayload: Record<string, unknown> = {
-          division: safeDivision,
-          district: safeDistrict,
-          upazila: safeUpazila,
-          union: safeUnion,
-          ward: safeWard,
-          centerName: safeCenterName,
-          totalVoters: Math.trunc(voterPayloads.length),
-          maleCount: Math.trunc(maleCount),
-          femaleCount: Math.trunc(femaleCount),
-          uploadedByUid: currentUid,
-          createdAt: centerTimestamp,
-          updatedAt: centerTimestamp,
-        };
-        if (safeFormAreaCode) {
-          centerPayload.voterAreaCode = safeFormAreaCode;
-        }
-
-        // 1. Write center metadata document first
-        const headerBatch = writeBatch(db);
-        headerBatch.set(centerRef, centerPayload);
-        await headerBatch.commit();
+      const centerPayload: Record<string, unknown> = {
+        division: safeDivision,
+        district: safeDistrict,
+        upazila: safeUpazila,
+        union: safeUnion,
+        ward: safeWard,
+        centerName: safeCenterName,
+        votingCenter: safeCenterName,
+        totalVoters: Math.trunc(parsedRows.length),
+        maleCount: Math.trunc(maleCount),
+        femaleCount: Math.trunc(femaleCount),
+        uploadedByUid: currentUid,
+        createdAt,
+        updatedAt: nowTimestamp,
+      };
+      if (safeFormAreaCode) {
+        centerPayload.voterAreaCode = safeFormAreaCode;
       }
 
-      // 2. Write voter records sequentially in batches of 450 documents (Firestore max 500)
-      const BATCH_LIMIT = 450;
-      for (let i = 0; i < voterPayloads.length; i += BATCH_LIMIT) {
-        const batch = writeBatch(db);
-        voterPayloads.slice(i, i + BATCH_LIMIT).forEach((vp) => {
-          const vRef = doc(collection(db, 'voters_data'));
-          batch.set(vRef, vp);
-        });
-        await batch.commit();
-      }
+      await Promise.all([
+        set(ref(rtdb, `settings/centers/${centerId}`), centerPayload),
+        set(ref(rtdb, `voters/${centerId}`), votersMap),
+      ]);
 
+      const voterCountSaved = Object.keys(votersMap).length;
       setImportFeedback({
         type: 'success',
         text: `"${safeCenterName}" (ID: ${centerId}) কেন্দ্রে ${formatBnNumber(
-          voterPayloads.length
+          voterCountSaved
         )} জন ভোটারের তথ্য সফলভাবে সংরক্ষিত হয়েছে।`,
       });
       setImportLocation((prev) => ({
@@ -895,6 +890,8 @@ export function AdminConsoleView({
       ) : activeTab === 'seatPlans' ? (
         <SeatPlanManager
           centers={centers}
+          allVoters={allVoters}
+          seatPlans={seatPlans}
           currentUserId={adminUid}
           isModalOpen={seatPlanModalOpen}
           onOpenModal={() => setSeatPlanModalOpen(true)}

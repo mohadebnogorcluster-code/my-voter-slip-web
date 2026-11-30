@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { ref, update } from 'firebase/database';
 import { CheckCircle2, ImagePlus, Save, ShieldCheck, X } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type { SlipPrintConfig, UserRequest } from '../types/schema';
 import {
   formatIsoDateShort,
@@ -98,41 +98,30 @@ export function SlipSettingsView({
     onUpdatePrintConfig(updatedConfig);
     persistLocalPrintConfig(updatedConfig);
 
-    if (userRequest) {
-      const path = `user_requests/${userId}`;
-      const basePayload = {
-        electionNameYear: electionNameYear.trim(),
-        postName: postName.trim(),
-        candidateName: candidateName.trim(),
-        symbolName: symbolName.trim(),
-        candidatePhotoUrl,
-        symbolPhotoUrl,
-        updatedAt: serverTimestamp(),
-      };
-      try {
-        await updateDoc(doc(db, 'user_requests', userId), {
-          ...basePayload,
-          printerNameAddress: printerNameAddress.trim(),
-          printQuantity: printQuantity.trim(),
-          printDate: printDate.trim(),
-        });
-        setSavedNotice('প্রচারণা ও প্রিন্টারের তথ্য আপনার ক্লাউড প্রোফাইলে সংরক্ষিত হয়েছে।');
-      } catch {
-        // Fallback if Firestore rules restrict extra printer fields on user_requests
-        try {
-          await updateDoc(doc(db, 'user_requests', userId), basePayload);
-          setSavedNotice(
-            'প্রচারণা তথ্য ক্লাউডে এবং মুদ্রণকারীর তথ্য ব্রাউজারে সংরক্ষিত হয়েছে।'
-          );
-        } catch (fallbackErr) {
-          handleFirestoreError(fallbackErr, OperationType.UPDATE, path);
-        }
-      } finally {
-        setSaving(false);
+    const basePayload = {
+      electionNameYear: electionNameYear.trim(),
+      postName: postName.trim(),
+      candidateName: candidateName.trim(),
+      symbolName: symbolName.trim(),
+      candidatePhotoUrl,
+      symbolPhotoUrl,
+      footerNote: footerNote.trim(),
+      printerNameAddress: printerNameAddress.trim(),
+      printQuantity: printQuantity.trim(),
+      printDate: printDate.trim(),
+      updatedAt: Date.now(),
+    };
+
+    try {
+      await update(ref(rtdb, 'settings/slipConfig'), basePayload);
+      if (userRequest) {
+        await update(ref(rtdb, `users/${userId}`), basePayload);
       }
-    } else {
+      setSavedNotice('প্রচারণা ও প্রিন্টারের তথ্য Realtime Database-এ সংরক্ষিত হয়েছে।');
+    } catch (err) {
+      handleDatabaseError(err, OperationType.UPDATE, 'settings/slipConfig');
+    } finally {
       setSaving(false);
-      setSavedNotice('প্রচারণা ও মুদ্রণকারীর তথ্য এই ব্রাউজারে সংরক্ষিত হয়েছে।');
     }
   };
 

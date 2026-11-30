@@ -1,28 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-} from 'firebase/firestore';
+import { get, onValue, ref, set } from 'firebase/database';
 import { Loader2, LogOut, Printer } from 'lucide-react';
 import {
   auth,
-  db,
-  handleFirestoreError,
+  handleDatabaseError,
   isSuperAdminEmail,
   OperationType,
+  rtdb,
   SUPER_ADMIN_EMAIL,
-  testConnection,
 } from './firebase';
-import type { PollingCenter, SlipPrintConfig, UserRequest, VoterRecord } from './types/schema';
+import type {
+  PollingCenter,
+  SeatPlanRecord,
+  SlipPrintConfig,
+  UserRequest,
+  VoterRecord,
+} from './types/schema';
 import { buildDefaultPrintConfig, formatBnNumber } from './utils/slipHelpers';
+import {
+  buildCentersList,
+  extractSettingsFromRtdb,
+  parseRtdbVotersSnapshot,
+  readCachedCenters,
+  readCachedSeatPlans,
+  readCachedVoters,
+  writeCachedCenters,
+  writeCachedSeatPlans,
+  writeCachedVoters,
+} from './utils/rtdbHelpers';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { ActivationView } from './components/ActivationView';
@@ -51,9 +57,10 @@ function PortalShell() {
   const [printConfig, setPrintConfig] = useState<SlipPrintConfig>(() =>
     buildDefaultPrintConfig(null)
   );
-  const [configHydratedFromRequest, setConfigHydratedFromRequest] = useState(false);
 
-  const [centersList, setCentersList] = useState<PollingCenter[]>([]);
+  const [allVoters, setAllVoters] = useState<VoterRecord[]>(() => readCachedVoters());
+  const [centersList, setCentersList] = useState<PollingCenter[]>(() => readCachedCenters());
+  const [seatPlans, setSeatPlans] = useState<SeatPlanRecord[]>(() => readCachedSeatPlans());
   const [voterRefreshKey, setVoterRefreshKey] = useState(0);
   const [seatPlanModalOpen, setSeatPlanModalOpen] = useState(false);
   const [seatPlanDefaultCenterId, setSeatPlanDefaultCenterId] = useState<string | undefined>(
@@ -61,8 +68,15 @@ function PortalShell() {
   );
   const [shareVoter, setShareVoter] = useState<VoterRecord | null>(null);
 
+  const userRequestRef = useRef<UserRequest | null>(null);
+  const rawSettingsRef = useRef<unknown>(null);
+  const votersRef = useRef<VoterRecord[]>(allVoters);
+  const explicitCentersRef = useRef<unknown>(null);
+  const configHydratedRef = useRef(false);
+  const printConfigRef = useRef<SlipPrintConfig>(printConfig);
+  printConfigRef.current = printConfig;
+
   useEffect(() => {
-    testConnection();
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -72,13 +86,14 @@ function PortalShell() {
         setUserRequest(null);
         setRequestChecked(false);
         setPrintQueue([]);
-        setConfigHydratedFromRequest(false);
+        configHydratedRef.current = false;
+        userRequestRef.current = null;
       }
     });
     return () => unsub();
   }, []);
 
-  // Recognize bootstrapped Super Admin immediately upon Google Sign-In AND check admins/{uid} in Firestore
+  // Recognize Super Admin & subscribe once to RTDB `users/${uid}` (zero re-subscription loops)
   useEffect(() => {
     if (!user) return;
     let active = true;
@@ -91,132 +106,155 @@ function PortalShell() {
       setIsAdmin(false);
       setAdminChecked(false);
     }
+    setRequestChecked(false);
 
-    async function checkAdmin() {
+    async function checkAdminRecord() {
       try {
-        const adminRef = doc(db, 'admins', user!.uid);
-        const snap = await getDoc(adminRef);
+        const adminRef = ref(rtdb, `settings/admins/${user!.uid}`);
+        const snap = await get(adminRef);
+        if (!active) return;
         if (snap.exists()) {
-          if (active) setIsAdmin(true);
+          setIsAdmin(true);
         } else if (isBootstrappedSuperAdmin) {
           try {
-            await setDoc(
-              adminRef,
-              {
-                uid: user!.uid,
-                email: user!.email ?? SUPER_ADMIN_EMAIL,
-                createdAt: serverTimestamp(),
-              },
-              { merge: true }
-            );
+            await set(adminRef, {
+              uid: user!.uid,
+              email: user!.email ?? SUPER_ADMIN_EMAIL,
+              createdAt: Date.now(),
+            });
           } catch {
-            // Rules may prevent client writes to admins/{uid}; Super Admin access remains active via email
+            // Rules may restrict writes; Super Admin email remains active
           }
         }
       } catch {
-        if (active && !isBootstrappedSuperAdmin) {
-          setIsAdmin(false);
-        }
+        // Ignore if settings/admins is unreadable before approval; users/{uid}.role still checked
       } finally {
         if (active) setAdminChecked(true);
       }
     }
 
-    checkAdmin();
-    return () => {
-      active = false;
-    };
-  }, [user]);
+    checkAdminRecord();
 
-  // Listen to user_requests/{uid}
-  useEffect(() => {
-    if (!user) return;
-    setRequestChecked(false);
-
-    const path = `user_requests/${user.uid}`;
-    const unsub = onSnapshot(
-      doc(db, 'user_requests', user.uid),
+    const userPath = `users/${user.uid}`;
+    const unsubUser = onValue(
+      ref(rtdb, userPath),
       (snap) => {
-        if (snap.exists()) {
-          const data = {
-            ...(snap.data() as UserRequest),
-            userId: snap.id,
+        if (!active) return;
+        const val = snap.val();
+        if (val && typeof val === 'object') {
+          const data: UserRequest = {
+            ...(val as UserRequest),
+            userId: user.uid,
           };
+          userRequestRef.current = data;
           setUserRequest(data);
-          if (!configHydratedFromRequest) {
-            setPrintConfig(buildDefaultPrintConfig(data));
-            setConfigHydratedFromRequest(true);
+          if (data.role === 'admin') {
+            setIsAdmin(true);
           }
+          setPrintConfig((prev) => {
+            const base = configHydratedRef.current ? prev : buildDefaultPrintConfig(data);
+            configHydratedRef.current = true;
+            const { slipConfigPatch } = extractSettingsFromRtdb(
+              rawSettingsRef.current,
+              base,
+              data
+            );
+            return { ...base, ...slipConfigPatch };
+          });
         } else {
+          userRequestRef.current = null;
           setUserRequest(null);
         }
         setRequestChecked(true);
       },
       (err) => {
+        if (!active) return;
         setRequestChecked(true);
-        if (err instanceof Error && !err.message.includes('permission-denied')) {
-          handleFirestoreError(err, OperationType.GET, path);
-        }
+        handleDatabaseError(err, OperationType.GET, userPath);
       }
     );
 
-    return () => unsub();
-  }, [user, configHydratedFromRequest]);
-
-  // Preload centers_list when workspace access is granted so SeatPlanManager works from any tab
-  useEffect(() => {
-    const allowed = isAdmin || userRequest?.status === 'approved';
-    if (!user || !allowed || centersList.length > 0) return;
-    let active = true;
-
-    async function preloadCenters() {
-      try {
-        const snap = await getDocs(collection(db, 'centers_list'));
-        if (!active) return;
-        const list: PollingCenter[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PollingCenter, 'id'>),
-        }));
-        list.sort((a, b) =>
-          (a.centerName || a.votingCenter || '').localeCompare(
-            b.centerName || b.votingCenter || ''
-          )
-        );
-        setCentersList(list);
-      } catch {
-        if (userRequest?.division && userRequest?.district && userRequest?.upazila) {
-          try {
-            const scopedSnap = await getDocs(
-              query(
-                collection(db, 'centers_list'),
-                where('division', '==', userRequest.division),
-                where('district', '==', userRequest.district),
-                where('upazila', '==', userRequest.upazila)
-              )
-            );
-            if (!active) return;
-            const list: PollingCenter[] = scopedSnap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<PollingCenter, 'id'>),
-            }));
-            list.sort((a, b) =>
-              (a.centerName || a.votingCenter || '').localeCompare(
-                b.centerName || b.votingCenter || ''
-              )
-            );
-            setCentersList(list);
-          } catch {
-            // Handled inside VoterSearchWorkspace if needed
-          }
-        }
-      }
-    }
-
-    preloadCenters();
     return () => {
       active = false;
+      unsubUser();
     };
-  }, [user, isAdmin, userRequest, centersList.length]);
+  }, [user?.uid]);
+
+  const handleSyncVotersIntoQueue = (latestVoters: VoterRecord[]) => {
+    if (latestVoters.length === 0) return;
+    const byId = new Map(latestVoters.map((v) => [v.id, v]));
+    setPrintQueue((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((item) => {
+        const updated = byId.get(item.id);
+        if (
+          updated &&
+          (updated.buildingName !== item.buildingName || updated.roomNumber !== item.roomNumber)
+        ) {
+          changed = true;
+          return updated;
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
+  };
+
+  const hasWorkspaceAccess = isAdmin || userRequest?.status === 'approved';
+
+  // Attach single top-level RTDB `settings` & `voters` listeners once workspace access is granted
+  useEffect(() => {
+    if (!user?.uid || !hasWorkspaceAccess) return;
+
+    const unsubSettings = onValue(
+      ref(rtdb, 'settings'),
+      (snap) => {
+        const rawVal = snap.val();
+        rawSettingsRef.current = rawVal;
+        const { slipConfigPatch, seatPlans: nextPlans, explicitCenters } =
+          extractSettingsFromRtdb(rawVal, printConfigRef.current, userRequestRef.current);
+
+        explicitCentersRef.current = explicitCenters;
+        setSeatPlans(nextPlans);
+        writeCachedSeatPlans(nextPlans);
+
+        if (Object.keys(slipConfigPatch).length > 0) {
+          setPrintConfig((prev) => ({ ...prev, ...slipConfigPatch }));
+        }
+
+        const mergedCenters = buildCentersList(votersRef.current, explicitCenters);
+        setCentersList(mergedCenters);
+        writeCachedCenters(mergedCenters);
+      },
+      (err) => {
+        handleDatabaseError(err, OperationType.LIST, 'settings');
+      }
+    );
+
+    const unsubVoters = onValue(
+      ref(rtdb, 'voters'),
+      (snap) => {
+        const parsed = parseRtdbVotersSnapshot(snap.val());
+        votersRef.current = parsed;
+        setAllVoters(parsed);
+        writeCachedVoters(parsed);
+        handleSyncVotersIntoQueue(parsed);
+
+        const mergedCenters = buildCentersList(parsed, explicitCentersRef.current);
+        setCentersList(mergedCenters);
+        writeCachedCenters(mergedCenters);
+      },
+      (err) => {
+        handleDatabaseError(err, OperationType.LIST, 'voters');
+      }
+    );
+
+    return () => {
+      unsubSettings();
+      unsubVoters();
+    };
+  }, [user?.uid, hasWorkspaceAccess]);
 
   const queuedIds = useMemo(() => new Set(printQueue.map((v) => v.id)), [printQueue]);
 
@@ -249,44 +287,8 @@ function PortalShell() {
     setPrintQueue((prev) => prev.filter((v) => v.id !== voterId));
   };
 
-  const handleSyncVotersIntoQueue = (latestVoters: VoterRecord[]) => {
-    if (latestVoters.length === 0) return;
-    const byId = new Map(latestVoters.map((v) => [v.id, v]));
-    setPrintQueue((prev) => {
-      if (prev.length === 0) return prev;
-      let changed = false;
-      const next = prev.map((item) => {
-        const updated = byId.get(item.id);
-        if (
-          updated &&
-          (updated.buildingName !== item.buildingName || updated.roomNumber !== item.roomNumber)
-        ) {
-          changed = true;
-          return updated;
-        }
-        return item;
-      });
-      return changed ? next : prev;
-    });
-  };
-
-  const handleSeatPlanUpdated = async (centerId: string) => {
+  const handleSeatPlanUpdated = () => {
     setVoterRefreshKey((k) => k + 1);
-    // Sync any voters from this center already sitting in printQueue
-    try {
-      const snap = await getDocs(
-        query(collection(db, 'voters_data'), where('centerId', '==', centerId))
-      );
-      if (!snap.empty) {
-        const rows: VoterRecord[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<VoterRecord, 'id'>),
-        }));
-        handleSyncVotersIntoQueue(rows);
-      }
-    } catch {
-      // Ignore if query fails; VoterSearchWorkspace refresh will still sync
-    }
   };
 
   const handleOpenSeatPlanModal = (centerId?: string) => {
@@ -323,8 +325,6 @@ function PortalShell() {
       </div>
     );
   }
-
-  const hasWorkspaceAccess = isAdmin || userRequest?.status === 'approved';
 
   if (!hasWorkspaceAccess) {
     return (
@@ -446,6 +446,8 @@ function PortalShell() {
           <>
             <VoterSearchWorkspace
               userRequest={userRequest}
+              allVoters={allVoters}
+              centersList={centersList}
               queuedIds={queuedIds}
               onToggleQueue={handleToggleQueue}
               onAddManyToQueue={handleAddManyToQueue}
@@ -460,6 +462,8 @@ function PortalShell() {
             />
             <SeatPlanManager
               centers={centersList}
+              allVoters={allVoters}
+              seatPlans={seatPlans}
               currentUserId={user.uid}
               defaultCenterId={seatPlanDefaultCenterId}
               isModalOpen={seatPlanModalOpen}
@@ -488,6 +492,8 @@ function PortalShell() {
         {activeView === 'seat-plan' && (
           <SeatPlanManager
             centers={centersList}
+            allVoters={allVoters}
+            seatPlans={seatPlans}
             currentUserId={user.uid}
             defaultCenterId={seatPlanDefaultCenterId}
             isModalOpen={seatPlanModalOpen}
@@ -511,6 +517,9 @@ function PortalShell() {
         {activeView === 'admin' && isAdmin && (
           <AdminConsoleView
             adminUid={user.uid}
+            allVoters={allVoters}
+            centersList={centersList}
+            seatPlans={seatPlans}
             onCentersLoaded={setCentersList}
             onSeatPlanUpdated={handleSeatPlanUpdated}
           />

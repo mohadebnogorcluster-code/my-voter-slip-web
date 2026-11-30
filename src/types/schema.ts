@@ -1,9 +1,7 @@
-import type { Timestamp } from 'firebase/firestore';
-
-export type FirestoreDateValue =
-  | Timestamp
-  | { seconds: number; nanoseconds?: number }
+export type DatabaseDateValue =
+  | number
   | string
+  | { seconds: number; nanoseconds?: number }
   | null
   | undefined;
 
@@ -12,7 +10,7 @@ export type UserRequestStatus = 'pending' | 'approved' | 'blocked';
 export interface AdminUser {
   uid: string;
   email: string;
-  createdAt: FirestoreDateValue;
+  createdAt: DatabaseDateValue;
 }
 
 export interface PollingCenter {
@@ -29,12 +27,13 @@ export interface PollingCenter {
   maleCount: number;
   femaleCount: number;
   uploadedByUid: string;
-  createdAt: FirestoreDateValue;
-  updatedAt: FirestoreDateValue;
+  createdAt: DatabaseDateValue;
+  updatedAt: DatabaseDateValue;
 }
 
 export interface VoterRecord {
   id: string;
+  rtdbPath?: string;
   centerId: string;
   division: string;
   district: string;
@@ -59,7 +58,7 @@ export interface VoterRecord {
   occupation: string;
   buildingName?: string;
   roomNumber?: string;
-  createdAt: FirestoreDateValue;
+  createdAt: DatabaseDateValue;
 }
 
 export interface SeatPlanRecord {
@@ -75,8 +74,8 @@ export interface SeatPlanRecord {
   endSerial: number;
   updatedCount: number;
   createdByUid: string;
-  createdAt: FirestoreDateValue;
-  updatedAt: FirestoreDateValue;
+  createdAt: DatabaseDateValue;
+  updatedAt: DatabaseDateValue;
 }
 
 export interface UserRequest {
@@ -92,6 +91,8 @@ export interface UserRequest {
   centerName?: string;
   paymentNote: string;
   deviceId: string;
+  email?: string;
+  role?: string;
   electionNameYear?: string;
   postName?: string;
   candidateName?: string;
@@ -102,8 +103,8 @@ export interface UserRequest {
   printQuantity?: string;
   printDate?: string;
   status: UserRequestStatus;
-  createdAt: FirestoreDateValue;
-  updatedAt: FirestoreDateValue;
+  createdAt: DatabaseDateValue;
+  updatedAt: DatabaseDateValue;
 }
 
 export type SlipLayoutMode = '6-up' | '4-up' | '2-up' | '1-up';

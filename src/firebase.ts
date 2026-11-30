@@ -1,18 +1,17 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getDatabase } from 'firebase/database';
 
 export const firebaseConfig = {
-  apiKey: 'AIzaSyD2Uzyjj30Walg0qviG9TDtM7CuWrJvTEc',
+  apiKey: 'AIzaSyBcL3DjLsp3sGmAJLrMC7waG0PbmcpdMvM',
   authDomain: 'com-aistudio-voterslip-k-24b10.firebaseapp.com',
+  databaseURL:
+    'https://com-aistudio-voterslip-k-24b10-default-rtdb.asia-southeast1.firebasedatabase.app',
   projectId: 'com-aistudio-voterslip-k-24b10',
   storageBucket: 'com-aistudio-voterslip-k-24b10.firebasestorage.app',
   messagingSenderId: '779899524620',
-  appId: '1:779899524620:web:c2ad2b5f66ad6d85b44029',
+  appId: '1:779899524620:android:53a38a34e7a372b9b44029',
 };
-
-export const FIRESTORE_DATABASE_ID =
-  'ai-studio-android-fb596c9d-5629-4a3a-8081-7ebaf7f7dbe8';
 
 export const SUPER_ADMIN_EMAIL = 'mohadebnogorcluster@gmail.com';
 
@@ -21,10 +20,7 @@ export function isSuperAdminEmail(email: string | null | undefined): boolean {
 }
 
 export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(
-  app,
-  'ai-studio-android-fb596c9d-5629-4a3a-8081-7ebaf7f7dbe8'
-);
+export const rtdb = getDatabase(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -38,7 +34,7 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
+export interface DatabaseErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
@@ -55,11 +51,11 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function buildFirestoreErrorInfo(
+export function buildDatabaseErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): FirestoreErrorInfo {
+): DatabaseErrorInfo {
   return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -79,28 +75,12 @@ export function buildFirestoreErrorInfo(
   };
 }
 
-export function handleFirestoreError(
+export function handleDatabaseError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  const errInfo = buildDatabaseErrorInfo(error, operationType, path);
+  console.error('Realtime Database Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
-}
-
-export async function testConnection(): Promise<boolean> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes('the client is offline')
-    ) {
-      console.error('Please check your Firebase configuration: client is offline.');
-      return false;
-    }
-    return true;
-  }
 }
