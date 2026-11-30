@@ -96,6 +96,10 @@ export function A4PrintStudio({
       symbolName: config.symbolName.trim(),
       candidatePhotoUrl: config.candidatePhotoUrl,
       symbolPhotoUrl: config.symbolPhotoUrl,
+      topBadgeText: (config.topBadgeText ?? '').trim(),
+      redRibbonText: (config.redRibbonText ?? '').trim(),
+      campaignSlogan: (config.campaignSlogan ?? '').trim(),
+      bottomBadgeText: (config.bottomBadgeText ?? '').trim(),
       footerNote: config.footerNote.trim(),
       printerNameAddress: config.printerNameAddress.trim(),
       printQuantity: config.printQuantity.trim(),
@@ -336,8 +340,50 @@ export function A4PrintStudio({
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">উপরের কোণার ব্যাজ</label>
+                  <input
+                    type="text"
+                    value={config.topBadgeText ?? ''}
+                    onChange={(e) => updateConfig({ topBadgeText: e.target.value })}
+                    placeholder="স্মার্ট ভোট, স্মার্ট বাংলাদেশ"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">নিচের কোণার ব্যাজ</label>
+                  <input
+                    type="text"
+                    value={config.bottomBadgeText ?? ''}
+                    onChange={(e) => updateConfig({ bottomBadgeText: e.target.value })}
+                    placeholder="ভোট দিন, দেশ গড়ুন"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              </div>
               <div>
-                <label className="block text-xs text-slate-600 mb-1">স্লিপের শেষ ব্যানার লেখা</label>
+                <label className="block text-xs text-slate-600 mb-1">লাল রিবন প্রচারণা</label>
+                <input
+                  type="text"
+                  value={config.redRibbonText ?? ''}
+                  onChange={(e) => updateConfig({ redRibbonText: e.target.value })}
+                  placeholder="যেমন: আপনার মূল্যবান ভোট দিন"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">প্রার্থীর স্লোগান</label>
+                <input
+                  type="text"
+                  value={config.campaignSlogan ?? ''}
+                  onChange={(e) => updateConfig({ campaignSlogan: e.target.value })}
+                  placeholder="যেমন: উন্নয়নের ধারাবাহিকতায় পাশে থাকুন"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">ভোট প্রার্থনা (শেষ ব্যানার)</label>
                 <input
                   type="text"
                   value={config.footerNote}

@@ -34,14 +34,18 @@ async function renderElementToCanvas(
       clonedDoc.documentElement.style.backgroundColor = '#ffffff';
       clonedDoc.body.style.color = '#000000';
       clonedDoc.body.style.backgroundColor = '#ffffff';
-      clonedDoc.body.style.letterSpacing = 'normal';
+      clonedDoc.body.style.letterSpacing = '0px';
+      clonedDoc.body.style.wordSpacing = 'normal';
+      clonedDoc.body.style.fontFeatureSettings = '"kern" 1, "liga" 1';
 
       const textNodes = clonedDoc.querySelectorAll<HTMLElement>(
         '.slip-card, .slip-card h1, .slip-card h2, .slip-card h3, .slip-card p, .slip-card div, .slip-card span'
       );
       textNodes.forEach((node) => {
-        node.style.letterSpacing = 'normal';
-        node.style.lineHeight = '1.45';
+        node.style.letterSpacing = '0px';
+        node.style.wordSpacing = 'normal';
+        node.style.fontFeatureSettings = '"kern" 1, "liga" 1';
+        node.style.lineHeight = '1.4';
       });
     },
   });

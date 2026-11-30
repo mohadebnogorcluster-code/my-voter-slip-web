@@ -273,6 +273,11 @@ export function parseRtdbUsersSnapshot(rawVal: unknown): UserRequest[] {
       printerNameAddress: u.printerNameAddress ? String(u.printerNameAddress) : undefined,
       printQuantity: u.printQuantity ? String(u.printQuantity) : undefined,
       printDate: u.printDate ? String(u.printDate) : undefined,
+      topBadgeText: u.topBadgeText ? String(u.topBadgeText) : undefined,
+      redRibbonText: u.redRibbonText ? String(u.redRibbonText) : undefined,
+      campaignSlogan: u.campaignSlogan ? String(u.campaignSlogan) : undefined,
+      bottomBadgeText: u.bottomBadgeText ? String(u.bottomBadgeText) : undefined,
+      footerNote: u.footerNote ? String(u.footerNote) : undefined,
       status:
         u.status === 'approved' || u.status === 'blocked' || u.status === 'pending'
           ? u.status
@@ -330,6 +335,18 @@ export function extractSettingsFromRtdb(
   if (str('symbolPhotoUrl') !== undefined) {
     slipConfigPatch.symbolPhotoUrl = str('symbolPhotoUrl');
   }
+  if (str('topBadgeText') !== undefined) {
+    slipConfigPatch.topBadgeText = str('topBadgeText');
+  }
+  if (str('redRibbonText') !== undefined) {
+    slipConfigPatch.redRibbonText = str('redRibbonText');
+  }
+  if (str('campaignSlogan') !== undefined) {
+    slipConfigPatch.campaignSlogan = str('campaignSlogan');
+  }
+  if (str('bottomBadgeText') !== undefined) {
+    slipConfigPatch.bottomBadgeText = str('bottomBadgeText');
+  }
   if (str('footerNote') !== undefined) {
     slipConfigPatch.footerNote = str('footerNote') || currentConfig.footerNote;
   }
@@ -353,6 +370,11 @@ export function extractSettingsFromRtdb(
     }
     if (userRequest.candidatePhotoUrl) slipConfigPatch.candidatePhotoUrl = userRequest.candidatePhotoUrl;
     if (userRequest.symbolPhotoUrl) slipConfigPatch.symbolPhotoUrl = userRequest.symbolPhotoUrl;
+    if (userRequest.topBadgeText !== undefined) slipConfigPatch.topBadgeText = userRequest.topBadgeText;
+    if (userRequest.redRibbonText !== undefined) slipConfigPatch.redRibbonText = userRequest.redRibbonText;
+    if (userRequest.campaignSlogan !== undefined) slipConfigPatch.campaignSlogan = userRequest.campaignSlogan;
+    if (userRequest.bottomBadgeText !== undefined) slipConfigPatch.bottomBadgeText = userRequest.bottomBadgeText;
+    if (userRequest.footerNote) slipConfigPatch.footerNote = userRequest.footerNote;
     if (userRequest.printerNameAddress) slipConfigPatch.printerNameAddress = userRequest.printerNameAddress;
     if (userRequest.printQuantity) slipConfigPatch.printQuantity = userRequest.printQuantity;
     if (userRequest.printDate) slipConfigPatch.printDate = userRequest.printDate;

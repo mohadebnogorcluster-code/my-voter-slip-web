@@ -520,6 +520,8 @@ function PortalShell() {
             allVoters={allVoters}
             centersList={centersList}
             seatPlans={seatPlans}
+            printConfig={printConfig}
+            onUpdatePrintConfig={setPrintConfig}
             onCentersLoaded={setCentersList}
             onSeatPlanUpdated={handleSeatPlanUpdated}
           />

@@ -199,7 +199,7 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
             <Share2 className="w-5 h-5 text-emerald-700 shrink-0" />
             <div>
               <h2 id="share-color-slip-title" className="text-base font-bold text-slate-900">
-                রঙিন ভোটার স্লিপ শেয়ার — সবুজ থিম (৮×১২ সেমি)
+                রঙিন ভোটার স্লিপ শেয়ার — লাল-সবুজ নির্বাচনী থিম (৮×১২ সেমি)
               </h2>
               <p className="text-xs text-slate-500">
                 {voter.name} · ভোটার ক্রমিক নং {serialDisplay || '—'} — উচ্চ-রেজল্যুশন PNG ডাউনলোড ও শেয়ারের জন্য প্রস্তুত
@@ -226,11 +226,11 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
               {generating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
-                  <span>সবুজ থিম HD PNG তৈরি হচ্ছে...</span>
+                  <span>লাল-সবুজ থিম HD PNG তৈরি হচ্ছে...</span>
                 </>
               ) : pngBlob ? (
                 <span className="text-emerald-700 font-medium">
-                  সবুজ থিম PNG ছবি (১২৮০×১৯২০px) প্রস্তুত
+                  রঙিন HD PNG ছবি (১২৮০×১৯২০px · ৮×১২ সেমি) প্রস্তুত
                 </span>
               ) : null}
             </div>

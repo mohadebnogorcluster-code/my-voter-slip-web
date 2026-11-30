@@ -14,18 +14,24 @@ import {
   Pencil,
   X,
   MapPin,
+  Save,
+  ImagePlus,
 } from 'lucide-react';
 import { auth, handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type {
   PollingCenter,
   SeatPlanRecord,
+  SlipPrintConfig,
   UserRequest,
   UserRequestStatus,
   VoterRecord,
 } from '../types/schema';
 import {
+  buildDefaultPrintConfig,
   formatBnNumber,
   formatIsoDateShort,
+  persistLocalPrintConfig,
+  resizeImageFileToDataUrl,
   toTimestampMillis,
 } from '../utils/slipHelpers';
 import {
@@ -46,14 +52,18 @@ import {
   type ParsedVoterImportRow,
 } from '../utils/csvVoterParser';
 import { downloadBlob } from '../utils/slipCapture';
+import { PERMANENT_DEMO_VOTERS } from '../data/demoVoters';
 import { BdLocationSelector, normalizeGeoText, type BdLocationValue } from './BdLocationSelector';
 import { SeatPlanManager } from './SeatPlanManager';
+import { VoterSlipCard } from './VoterSlipCard';
 
 interface AdminConsoleViewProps {
   adminUid: string;
   allVoters?: VoterRecord[];
   centersList?: PollingCenter[];
   seatPlans?: SeatPlanRecord[];
+  printConfig?: SlipPrintConfig;
+  onUpdatePrintConfig?: (next: SlipPrintConfig) => void;
   onCentersLoaded?: (centers: PollingCenter[]) => void;
   onSeatPlanUpdated?: (centerId: string) => void;
 }
@@ -155,11 +165,103 @@ export function AdminConsoleView({
   allVoters,
   centersList: externalCenters,
   seatPlans,
+  printConfig: externalPrintConfig,
+  onUpdatePrintConfig,
   onCentersLoaded,
   onSeatPlanUpdated,
 }: AdminConsoleViewProps) {
-  const [activeTab, setActiveTab] = useState<'requests' | 'centers' | 'seatPlans'>('requests');
+  const [activeTab, setActiveTab] = useState<
+    'requests' | 'centers' | 'seatPlans' | 'campaignSettings'
+  >('requests');
   const [seatPlanModalOpen, setSeatPlanModalOpen] = useState(false);
+
+  const [localCampaignConfig, setLocalCampaignConfig] = useState<SlipPrintConfig>(() =>
+    externalPrintConfig ?? buildDefaultPrintConfig(null)
+  );
+  const [savingCampaign, setSavingCampaign] = useState(false);
+  const [campaignSavedMsg, setCampaignSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (externalPrintConfig) {
+      setLocalCampaignConfig(externalPrintConfig);
+    }
+  }, [externalPrintConfig]);
+
+  const campaignConfig = externalPrintConfig ?? localCampaignConfig;
+  const updateCampaignConfig = (patch: Partial<SlipPrintConfig>) => {
+    const next = { ...campaignConfig, ...patch };
+    setLocalCampaignConfig(next);
+    onUpdatePrintConfig?.(next);
+    persistLocalPrintConfig(next);
+  };
+
+  const handleCampaignImagePick = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'candidatePhotoUrl' | 'symbolPhotoUrl'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, 260);
+      updateCampaignConfig({ [field]: dataUrl });
+    } catch {
+      // Ignore invalid image
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveCampaignSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCampaign(true);
+    setCampaignSavedMsg(null);
+    const cleaned: SlipPrintConfig = {
+      ...campaignConfig,
+      electionNameYear: campaignConfig.electionNameYear.trim(),
+      postName: campaignConfig.postName.trim(),
+      candidateName: campaignConfig.candidateName.trim(),
+      symbolName: campaignConfig.symbolName.trim(),
+      topBadgeText: (campaignConfig.topBadgeText ?? '').trim(),
+      redRibbonText: (campaignConfig.redRibbonText ?? '').trim(),
+      campaignSlogan: (campaignConfig.campaignSlogan ?? '').trim(),
+      bottomBadgeText: (campaignConfig.bottomBadgeText ?? '').trim(),
+      footerNote: campaignConfig.footerNote.trim(),
+      printerNameAddress: campaignConfig.printerNameAddress.trim(),
+      printQuantity: campaignConfig.printQuantity.trim(),
+      printDate: campaignConfig.printDate.trim(),
+    };
+    setLocalCampaignConfig(cleaned);
+    onUpdatePrintConfig?.(cleaned);
+    persistLocalPrintConfig(cleaned);
+
+    const payload = {
+      electionNameYear: cleaned.electionNameYear,
+      postName: cleaned.postName,
+      candidateName: cleaned.candidateName,
+      symbolName: cleaned.symbolName,
+      candidatePhotoUrl: cleaned.candidatePhotoUrl,
+      symbolPhotoUrl: cleaned.symbolPhotoUrl,
+      topBadgeText: cleaned.topBadgeText,
+      redRibbonText: cleaned.redRibbonText,
+      campaignSlogan: cleaned.campaignSlogan,
+      bottomBadgeText: cleaned.bottomBadgeText,
+      footerNote: cleaned.footerNote,
+      printerNameAddress: cleaned.printerNameAddress,
+      printQuantity: cleaned.printQuantity,
+      printDate: cleaned.printDate,
+      updatedAt: Date.now(),
+    };
+
+    try {
+      await update(ref(rtdb, 'settings/slipConfig'), payload);
+      setCampaignSavedMsg('স্লিপের প্রচারণা ও হেডার Realtime Database-এ সংরক্ষিত হয়েছে।');
+      setTimeout(() => setCampaignSavedMsg(null), 3500);
+    } catch (err) {
+      handleDatabaseError(err, OperationType.UPDATE, 'settings/slipConfig');
+    } finally {
+      setSavingCampaign(false);
+    }
+  };
 
   // User Requests state (`users` node in RTDB)
   const [requests, setRequests] = useState<UserRequest[]>(() => readCachedUsers());
@@ -722,6 +824,17 @@ export function AdminConsoleView({
           >
             আসন বিন্যাস
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('campaignSettings')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'campaignSettings'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            স্লিপের প্রচারণা ও হেডার
+          </button>
         </div>
       </div>
 
@@ -887,6 +1000,277 @@ export function AdminConsoleView({
             </div>
           )}
         </section>
+      ) : activeTab === 'campaignSettings' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveCampaignSettings}
+            className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+          >
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                স্লিপের প্রচারণা ও হেডার (রঙিন শেয়ার কার্ড ও প্রিন্টার্স লাইন)
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                এখান থেকে সেভ করা তথ্য Firebase Realtime Database-এর settings নোডে সংরক্ষিত হবে।
+              </p>
+            </div>
+
+            {campaignSavedMsg && (
+              <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{campaignSavedMsg}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  নির্বাচনের নাম ও সাল
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.electionNameYear}
+                  onChange={(e) =>
+                    updateCampaignConfig({ electionNameYear: e.target.value })
+                  }
+                  placeholder="ইউনিয়ন পরিষদ নির্বাচন - ২০২৬"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  পদের নাম
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.postName}
+                  onChange={(e) => updateCampaignConfig({ postName: e.target.value })}
+                  placeholder="চেয়ারম্যান পদপ্রার্থী"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  প্রার্থীর নাম
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.candidateName}
+                  onChange={(e) => updateCampaignConfig({ candidateName: e.target.value })}
+                  placeholder="যেমন: মোঃ মোস্তফা কামাল"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  নির্বাচনী প্রতীক
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.symbolName}
+                  onChange={(e) => updateCampaignConfig({ symbolName: e.target.value })}
+                  placeholder="যেমন: কলম"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  উপরের কোণার ব্যাজ
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.topBadgeText ?? ''}
+                  onChange={(e) => updateCampaignConfig({ topBadgeText: e.target.value })}
+                  placeholder="স্মার্ট ভোট, স্মার্ট বাংলাদেশ"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  লাল রিবন প্রচারণা
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.redRibbonText ?? ''}
+                  onChange={(e) => updateCampaignConfig({ redRibbonText: e.target.value })}
+                  placeholder="আপনার মূল্যবান ভোট দিন"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  প্রার্থীর স্লোগান
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.campaignSlogan ?? ''}
+                  onChange={(e) => updateCampaignConfig({ campaignSlogan: e.target.value })}
+                  placeholder="উন্নয়নের ধারাবাহিকতায় পাশে থাকুন"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  নিচের কোণার ব্যাজ
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.bottomBadgeText ?? ''}
+                  onChange={(e) =>
+                    updateCampaignConfig({ bottomBadgeText: e.target.value })
+                  }
+                  placeholder="ভোট দিন, দেশ গড়ুন"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  ভোট প্রার্থনা
+                </label>
+                <input
+                  type="text"
+                  value={campaignConfig.footerNote}
+                  onChange={(e) => updateCampaignConfig({ footerNote: e.target.value })}
+                  placeholder="মূল্যবান ভোট ও দোয়া চাই"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div className="sm:col-span-2 pt-2 border-t border-slate-200 space-y-3">
+                <div className="text-xs font-semibold text-slate-900">
+                  মুদ্রণকারীর তথ্য (বাধ্যতামূলক প্রিন্টার্স লাইন)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      মুদ্রণকারী প্রতিষ্ঠানের নাম ও ঠিকানা
+                    </label>
+                    <input
+                      type="text"
+                      value={campaignConfig.printerNameAddress}
+                      onChange={(e) =>
+                        updateCampaignConfig({ printerNameAddress: e.target.value })
+                      }
+                      placeholder="যেমন: সাতক্ষীরা ডিজিটাল প্রেস, বড় বাজার, সাতক্ষীরা"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      সংখ্যা
+                    </label>
+                    <input
+                      type="text"
+                      value={campaignConfig.printQuantity}
+                      onChange={(e) =>
+                        updateCampaignConfig({ printQuantity: e.target.value })
+                      }
+                      placeholder="৫,০০০ কপি"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      তারিখ
+                    </label>
+                    <input
+                      type="text"
+                      value={campaignConfig.printDate}
+                      onChange={(e) =>
+                        updateCampaignConfig({ printDate: e.target.value })
+                      }
+                      placeholder="০৫ ফেব্রুয়ারি ২০২৬"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-lg p-3 flex items-center justify-between gap-2">
+                <div className="text-xs font-medium text-slate-800">প্রার্থীর ছবি</div>
+                <div className="flex items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    {campaignConfig.candidatePhotoUrl ? 'পরিবর্তন' : 'আপলোড'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleCampaignImagePick(e, 'candidatePhotoUrl')}
+                      className="sr-only"
+                    />
+                  </label>
+                  {campaignConfig.candidatePhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateCampaignConfig({ candidatePhotoUrl: '' })}
+                      className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-lg p-3 flex items-center justify-between gap-2">
+                <div className="text-xs font-medium text-slate-800">প্রতীকের ছবি</div>
+                <div className="flex items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    {campaignConfig.symbolPhotoUrl ? 'পরিবর্তন' : 'আপলোড'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleCampaignImagePick(e, 'symbolPhotoUrl')}
+                      className="sr-only"
+                    />
+                  </label>
+                  {campaignConfig.symbolPhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateCampaignConfig({ symbolPhotoUrl: '' })}
+                      className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end">
+              <button
+                type="submit"
+                disabled={savingCampaign}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingCampaign ? 'সংরক্ষণ হচ্ছে...' : 'প্রচারণা ও সেটিংস সংরক্ষণ করুন'}
+              </button>
+            </div>
+          </form>
+
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 flex flex-col items-center space-y-3">
+            <div className="w-full flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-900">রঙিন PNG শেয়ার কার্ড প্রিভিউ</span>
+              <span className="text-slate-500 tabular-nums">৮ × ১২ সেমি (২:৩)</span>
+            </div>
+            <div className="w-[320px] h-[480px] max-w-full">
+              <VoterSlipCard
+                voter={allVoters?.[0] ?? PERMANENT_DEMO_VOTERS[0]}
+                config={campaignConfig}
+                monochrome={false}
+              />
+            </div>
+          </div>
+        </div>
       ) : activeTab === 'seatPlans' ? (
         <SeatPlanManager
           centers={centers}

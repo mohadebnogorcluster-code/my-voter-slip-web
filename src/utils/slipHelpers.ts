@@ -152,7 +152,24 @@ export function buildDefaultPrintConfig(userRequest: UserRequest | null): SlipPr
     candidatePhotoUrl:
       userRequest?.candidatePhotoUrl || saved.candidatePhotoUrl || '',
     symbolPhotoUrl: userRequest?.symbolPhotoUrl || saved.symbolPhotoUrl || '',
-    footerNote: saved.footerNote || 'মূল্যবান ভোট ও দোয়া চাই',
+    topBadgeText:
+      userRequest?.topBadgeText ||
+      saved.topBadgeText ||
+      'স্মার্ট ভোট, স্মার্ট বাংলাদেশ',
+    redRibbonText:
+      userRequest?.redRibbonText ||
+      saved.redRibbonText ||
+      'আপনার মূল্যবান ভোট দিন',
+    campaignSlogan:
+      userRequest?.campaignSlogan ||
+      saved.campaignSlogan ||
+      'উন্নয়নের ধারাবাহিকতায় পাশে থাকুন',
+    bottomBadgeText:
+      userRequest?.bottomBadgeText ||
+      saved.bottomBadgeText ||
+      'ভোট দিন, দেশ গড়ুন',
+    footerNote:
+      userRequest?.footerNote || saved.footerNote || 'মূল্যবান ভোট ও দোয়া চাই',
     printerNameAddress:
       userRequest?.printerNameAddress || saved.printerNameAddress || '',
     printQuantity: userRequest?.printQuantity || saved.printQuantity || '',

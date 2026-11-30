@@ -102,6 +102,11 @@ export interface UserRequest {
   printerNameAddress?: string;
   printQuantity?: string;
   printDate?: string;
+  topBadgeText?: string;
+  redRibbonText?: string;
+  campaignSlogan?: string;
+  bottomBadgeText?: string;
+  footerNote?: string;
   status: UserRequestStatus;
   createdAt: DatabaseDateValue;
   updatedAt: DatabaseDateValue;
@@ -119,6 +124,10 @@ export interface SlipPrintConfig {
   symbolName: string;
   candidatePhotoUrl: string;
   symbolPhotoUrl: string;
+  topBadgeText: string;
+  redRibbonText: string;
+  campaignSlogan: string;
+  bottomBadgeText: string;
   footerNote: string;
   printerNameAddress: string;
   printQuantity: string;

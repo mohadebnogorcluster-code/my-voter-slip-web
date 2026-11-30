@@ -30,7 +30,10 @@
 .slip-card {
   display: flex;
   flex-direction: column;
-  font-family: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  font-family: "Hind Siliguri", sans-serif;
+  letter-spacing: 0px !important;
+  word-spacing: normal !important;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 
 .slip-card h1,
@@ -39,8 +42,10 @@
 .slip-card p,
 .slip-card div,
 .slip-card span {
-  line-height: 1.45 !important;
-  letter-spacing: normal !important;
+  line-height: 1.4 !important;
+  letter-spacing: 0px !important;
+  word-spacing: normal !important;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 
 .slip-card .voter-half {

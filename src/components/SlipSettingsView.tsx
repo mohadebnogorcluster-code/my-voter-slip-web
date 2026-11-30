@@ -48,7 +48,23 @@ export function SlipSettingsView({
   const [symbolPhotoUrl, setSymbolPhotoUrl] = useState(
     userRequest?.symbolPhotoUrl ?? printConfig.symbolPhotoUrl
   );
-  const [footerNote, setFooterNote] = useState(printConfig.footerNote);
+  const [topBadgeText, setTopBadgeText] = useState(
+    userRequest?.topBadgeText ?? printConfig.topBadgeText ?? 'স্মার্ট ভোট, স্মার্ট বাংলাদেশ'
+  );
+  const [redRibbonText, setRedRibbonText] = useState(
+    userRequest?.redRibbonText ?? printConfig.redRibbonText ?? 'আপনার মূল্যবান ভোট দিন'
+  );
+  const [campaignSlogan, setCampaignSlogan] = useState(
+    userRequest?.campaignSlogan ??
+      printConfig.campaignSlogan ??
+      'উন্নয়নের ধারাবাহিকতায় পাশে থাকুন'
+  );
+  const [bottomBadgeText, setBottomBadgeText] = useState(
+    userRequest?.bottomBadgeText ?? printConfig.bottomBadgeText ?? 'ভোট দিন, দেশ গড়ুন'
+  );
+  const [footerNote, setFooterNote] = useState(
+    userRequest?.footerNote ?? printConfig.footerNote ?? 'মূল্যবান ভোট ও দোয়া চাই'
+  );
   const [printerNameAddress, setPrinterNameAddress] = useState(
     userRequest?.printerNameAddress ?? printConfig.printerNameAddress ?? ''
   );
@@ -90,6 +106,10 @@ export function SlipSettingsView({
       symbolName: symbolName.trim(),
       candidatePhotoUrl,
       symbolPhotoUrl,
+      topBadgeText: topBadgeText.trim(),
+      redRibbonText: redRibbonText.trim(),
+      campaignSlogan: campaignSlogan.trim(),
+      bottomBadgeText: bottomBadgeText.trim(),
       footerNote: footerNote.trim(),
       printerNameAddress: printerNameAddress.trim(),
       printQuantity: printQuantity.trim(),
@@ -105,6 +125,10 @@ export function SlipSettingsView({
       symbolName: symbolName.trim(),
       candidatePhotoUrl,
       symbolPhotoUrl,
+      topBadgeText: topBadgeText.trim(),
+      redRibbonText: redRibbonText.trim(),
+      campaignSlogan: campaignSlogan.trim(),
+      bottomBadgeText: bottomBadgeText.trim(),
       footerNote: footerNote.trim(),
       printerNameAddress: printerNameAddress.trim(),
       printQuantity: printQuantity.trim(),
@@ -252,17 +276,76 @@ export function SlipSettingsView({
             />
           </div>
 
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              স্লিপের নিচের লাল ব্যানারের বার্তা
-            </label>
-            <input
-              type="text"
-              value={footerNote}
-              onChange={(e) => setFooterNote(e.target.value)}
-              placeholder="যেমন: মূল্যবান ভোট ও দোয়া চাই"
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
-            />
+          <div className="sm:col-span-2 pt-2 border-t border-slate-200">
+            <div className="text-xs font-semibold text-slate-900 mb-2">
+              স্লিপের প্রচারণা ও হেডার (রঙিন শেয়ার কার্ডের জন্য)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  উপরের কোণার ব্যাজ
+                </label>
+                <input
+                  type="text"
+                  value={topBadgeText}
+                  onChange={(e) => setTopBadgeText(e.target.value)}
+                  placeholder="যেমন: স্মার্ট ভোট, স্মার্ট বাংলাদেশ"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  লাল রিবন প্রচারণা
+                </label>
+                <input
+                  type="text"
+                  value={redRibbonText}
+                  onChange={(e) => setRedRibbonText(e.target.value)}
+                  placeholder="যেমন: আপনার মূল্যবান ভোট দিন"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  প্রার্থীর স্লোগান
+                </label>
+                <input
+                  type="text"
+                  value={campaignSlogan}
+                  onChange={(e) => setCampaignSlogan(e.target.value)}
+                  placeholder="যেমন: উন্নয়নের ধারাবাহিকতায় পাশে থাকুন"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  নিচের কোণার ব্যাজ
+                </label>
+                <input
+                  type="text"
+                  value={bottomBadgeText}
+                  onChange={(e) => setBottomBadgeText(e.target.value)}
+                  placeholder="যেমন: ভোট দিন, দেশ গড়ুন"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  ভোট প্রার্থনা (স্লিপের নিচের ঢেউ ব্যানার)
+                </label>
+                <input
+                  type="text"
+                  value={footerNote}
+                  onChange={(e) => setFooterNote(e.target.value)}
+                  placeholder="যেমন: মূল্যবান ভোট ও দোয়া চাই"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="sm:col-span-2 pt-2 border-t border-slate-200">
