@@ -620,7 +620,14 @@ export function A4PrintStudio({
       {/* Offscreen Monochrome Capture Nodes for Direct B&W A4 Landscape PDF Export */}
       <div
         aria-hidden="true"
-        className="no-print fixed -left-[9999px] top-0 pointer-events-none"
+        className="no-print"
+        style={{
+          position: 'fixed',
+          left: '-9999px',
+          top: '0px',
+          width: '320px',
+          pointerEvents: 'none',
+        }}
       >
         {voters.map((voter, idx) => (
           <div
@@ -628,8 +635,16 @@ export function A4PrintStudio({
             ref={(el) => {
               bwCaptureRefs.current[idx] = el;
             }}
-            className="w-[320px] h-[480px]"
-            style={{ backgroundColor: '#ffffff' }}
+            style={{
+              width: '320px',
+              height: '480px',
+              minWidth: '320px',
+              maxWidth: '320px',
+              minHeight: '480px',
+              maxHeight: '480px',
+              overflow: 'hidden',
+              backgroundColor: '#ffffff',
+            }}
           >
             <VoterSlipCard voter={voter} config={config} compact={true} monochrome={true} />
           </div>

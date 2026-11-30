@@ -370,7 +370,14 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
       {/* Offscreen B&W Capture Nodes for Demo PDF */}
       <div
         aria-hidden="true"
-        className="no-print fixed -left-[9999px] top-0 pointer-events-none"
+        className="no-print"
+        style={{
+          position: 'fixed',
+          left: '-9999px',
+          top: '0px',
+          width: '320px',
+          pointerEvents: 'none',
+        }}
       >
         {selectedVoters.map((voter, idx) => (
           <div
@@ -378,8 +385,16 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
             ref={(el) => {
               bwCaptureRefs.current[idx] = el;
             }}
-            className="w-[320px] h-[480px]"
-            style={{ backgroundColor: '#ffffff' }}
+            style={{
+              width: '320px',
+              height: '480px',
+              minWidth: '320px',
+              maxWidth: '320px',
+              minHeight: '480px',
+              maxHeight: '480px',
+              overflow: 'hidden',
+              backgroundColor: '#ffffff',
+            }}
           >
             <VoterSlipCard voter={voter} config={demoConfig} compact={true} monochrome={true} />
           </div>

@@ -1,5 +1,5 @@
 import html2canvas from 'html2canvas';
-import { toBlob as htmlToImageBlob } from 'html-to-image';
+import { toBlob as htmlToImageBlob, toPng as htmlToImagePng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import type { SlipPrintConfig, VoterRecord } from '../types/schema';
 import {
@@ -78,7 +78,7 @@ async function renderElementToCanvas(
             '.badge-pill, .slip-header, .serial-badge, .gender-badge, .voter-label-tab, .cand-post-pill, .red-ribbon, .bottom-slogan-pill, .vote-appeal-footer, .corner-badge-pill, .center-badge-pill'
           )
         );
-        node.style.lineHeight = isInsideShape ? '1.3' : '1.4';
+        node.style.lineHeight = isInsideShape ? '1.25' : '1.4';
       });
     },
   });
@@ -145,7 +145,39 @@ export async function captureSlipElementToDataUrl(
   element: HTMLElement,
   scale = 2.5
 ): Promise<string> {
-  const canvas = await renderElementToCanvas(element, scale);
+  await waitForFonts();
+
+  const cardWidth = 320;
+  const cardHeight = 480;
+  const baseOptions = {
+    width: cardWidth,
+    height: cardHeight,
+    pixelRatio: scale,
+    backgroundColor: '#ffffff',
+    cacheBust: true,
+    style: {
+      margin: '0',
+      width: `${cardWidth}px`,
+      height: `${cardHeight}px`,
+      transform: 'none',
+    },
+  };
+
+  try {
+    return await htmlToImagePng(element, baseOptions);
+  } catch (err) {
+    console.warn('html-to-image PDF slip capture failed, retrying without font fetch:', err);
+    try {
+      return await htmlToImagePng(element, { ...baseOptions, skipFonts: true });
+    } catch (err2) {
+      console.warn('html-to-image PDF retry failed, falling back to html2canvas:', err2);
+    }
+  }
+
+  const canvas = await renderElementToCanvas(element, scale, {
+    width: cardWidth,
+    height: cardHeight,
+  });
   return canvas.toDataURL('image/png');
 }
 

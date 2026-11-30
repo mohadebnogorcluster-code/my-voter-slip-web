@@ -90,7 +90,10 @@ export function VoterSlipCard({
       <article
         className="slip-card voter-slip-print-exact a4-slip-card relative w-full h-full rounded-[8px] box-border"
         style={{
+          width: '100%',
+          height: '100%',
           aspectRatio: '2 / 3',
+          boxSizing: 'border-box',
           display: 'flex',
           flexDirection: 'column',
           fontFamily: "'Hind Siliguri', sans-serif",
@@ -98,6 +101,7 @@ export function VoterSlipCard({
           background: '#ffffff',
           color: '#000000',
           border: '1.8px solid #000000',
+          borderRadius: '8px',
           boxShadow: 'none',
         }}
       >
@@ -115,24 +119,31 @@ export function VoterSlipCard({
           }}
         >
           {/* Election Header Banner */}
-          <div
-            style={{
-              borderRadius: '9999px',
-              padding: '3px 10px',
-              textAlign: 'center',
-              backgroundColor: '#ffffff',
-              border: '1.4px solid #000000',
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
             <div
+              className="slip-header"
               style={{
-                fontSize: '8.8pt',
-                fontWeight: 800,
-                color: '#000000',
-                ...BENGALI_TEXT_STYLE,
+                width: '100%',
+                borderRadius: '9999px',
+                padding: '1px 12px 5px 12px',
+                textAlign: 'center',
+                backgroundColor: '#ffffff',
+                border: '1.4px solid #000000',
+                lineHeight: 1.25,
+                boxSizing: 'border-box',
               }}
             >
-              {electionTitle}
+              <span
+                style={{
+                  fontSize: '8.8pt',
+                  fontWeight: 800,
+                  color: '#000000',
+                  ...BENGALI_TEXT_STYLE,
+                  lineHeight: 1.25,
+                }}
+              >
+                {electionTitle}
+              </span>
             </div>
           </div>
 
@@ -171,15 +182,18 @@ export function VoterSlipCard({
           {/* Voter Serial No. Badge */}
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <div
+              className="serial-badge"
               style={{
                 borderRadius: '9999px',
-                padding: '2px 12px',
+                padding: '1px 14px 5px 14px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '5px',
                 backgroundColor: '#ffffff',
                 border: '1.5px solid #000000',
+                lineHeight: 1.25,
+                boxSizing: 'border-box',
               }}
             >
               <span
@@ -187,6 +201,7 @@ export function VoterSlipCard({
                   fontSize: '7.5pt',
                   fontWeight: 700,
                   color: '#000000',
+                  lineHeight: 1.25,
                 }}
               >
                 ভোটার ক্রমিক নং:
@@ -197,6 +212,7 @@ export function VoterSlipCard({
                   fontSize: '9.5pt',
                   fontWeight: 800,
                   color: '#000000',
+                  lineHeight: 1.25,
                 }}
               >
                 {serialText}
@@ -221,21 +237,24 @@ export function VoterSlipCard({
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
-                paddingBottom: '3px',
+                paddingBottom: '6px',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'flex-start' }}>
                 <span
+                  className="voter-label-tab"
                   style={{
                     fontSize: '6.5pt',
                     fontWeight: 700,
-                    padding: '2px 8px',
+                    padding: '1px 10px 4px 10px',
                     borderTopLeftRadius: '5px',
                     borderBottomRightRadius: '6px',
                     backgroundColor: '#ffffff',
                     color: '#000000',
                     borderBottom: '1px solid #000000',
                     borderRight: '1px solid #000000',
+                    lineHeight: 1.25,
+                    boxSizing: 'border-box',
                   }}
                 >
                   ভোটারের নাম
@@ -301,15 +320,18 @@ export function VoterSlipCard({
               }}
             >
               <div
+                className="gender-badge"
                 style={{
                   borderRadius: '9999px',
-                  padding: '2px 6px',
+                  padding: '1px 10px 4px 10px',
                   textAlign: 'center',
                   fontSize: '7.2pt',
                   fontWeight: 800,
                   backgroundColor: '#ffffff',
                   color: '#000000',
                   border: '1.3px solid #000000',
+                  lineHeight: 1.25,
+                  boxSizing: 'border-box',
                 }}
               >
                 {genderText}
@@ -319,7 +341,7 @@ export function VoterSlipCard({
                 style={{
                   flex: 1,
                   borderRadius: '6px',
-                  padding: '2px 4px',
+                  padding: '1px 4px 4px 4px',
                   textAlign: 'center',
                   backgroundColor: '#ffffff',
                   border: '1.3px solid #000000',
@@ -355,7 +377,7 @@ export function VoterSlipCard({
                 style={{
                   flex: 1,
                   borderRadius: '6px',
-                  padding: '2px 4px',
+                  padding: '1px 4px 4px 4px',
                   textAlign: 'center',
                   backgroundColor: '#ffffff',
                   border: '1.3px solid #000000',
@@ -439,17 +461,20 @@ export function VoterSlipCard({
           <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <div>
               <span
+                className="cand-post-pill"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   borderRadius: '9999px',
-                  padding: '2px 12px',
+                  padding: '1px 14px 5px 14px',
                   fontSize: '7.5pt',
                   fontWeight: 700,
                   backgroundColor: '#ffffff',
                   color: '#000000',
                   border: '1.2px solid #000000',
+                  lineHeight: 1.25,
+                  boxSizing: 'border-box',
                 }}
               >
                 {postTitle}
@@ -610,25 +635,31 @@ export function VoterSlipCard({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <div
-              style={{
-                borderRadius: '9999px',
-                padding: '2px 10px',
-                textAlign: 'center',
-                fontSize: '7.8pt',
-                fontWeight: 800,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '5px',
-                backgroundColor: '#ffffff',
-                color: '#000000',
-                border: '1.5px solid #000000',
-              }}
-            >
-              <span aria-hidden="true">★</span>
-              <span>{footerText}</span>
-              <span aria-hidden="true">★</span>
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <div
+                className="vote-appeal-footer"
+                style={{
+                  width: '100%',
+                  borderRadius: '9999px',
+                  padding: '1px 14px 5px 14px',
+                  textAlign: 'center',
+                  fontSize: '7.8pt',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '5px',
+                  backgroundColor: '#ffffff',
+                  color: '#000000',
+                  border: '1.5px solid #000000',
+                  lineHeight: 1.25,
+                  boxSizing: 'border-box',
+                }}
+              >
+                <span aria-hidden="true">★</span>
+                <span>{footerText}</span>
+                <span aria-hidden="true">★</span>
+              </div>
             </div>
 
             {printerLine && (
@@ -637,7 +668,7 @@ export function VoterSlipCard({
                   textAlign: 'center',
                   fontSize: '6.5pt',
                   fontWeight: 600,
-                  padding: '2px 4px 0 4px',
+                  padding: '1px 4px 2px 4px',
                   color: '#000000',
                   borderTop: '1px dotted #000000',
                 }}
@@ -810,7 +841,7 @@ export function VoterSlipCard({
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '3px 14px 7px 14px',
+                padding: '1px 14px 5px 14px',
                 borderRadius: '9999px',
                 background: 'linear-gradient(180deg, #047857 0%, #065f46 100%)',
                 border: '1.4px solid #fde047',
@@ -846,7 +877,7 @@ export function VoterSlipCard({
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '2px 8px 6px 8px',
+                padding: '1px 8px 4px 8px',
                 borderRadius: '6px',
                 background: 'linear-gradient(135deg, #065f46 0%, #064e3b 100%)',
                 border: '1px solid #86efac',
@@ -913,7 +944,7 @@ export function VoterSlipCard({
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '2px 10px 6px 10px',
+              padding: '1px 10px 4px 10px',
               borderRadius: '9999px',
               backgroundColor: '#ecfdf5',
               border: '1px solid #10b981',
@@ -945,7 +976,7 @@ export function VoterSlipCard({
               alignItems: 'center',
               justifyContent: 'center',
               gap: '5px',
-              padding: '3px 14px 7px 14px',
+              padding: '1px 14px 5px 14px',
               borderRadius: '9999px',
               background: 'linear-gradient(180deg, #059669 0%, #047857 100%)',
               border: '1.2px solid #064e3b',
@@ -1012,7 +1043,7 @@ export function VoterSlipCard({
                   justifyContent: 'center',
                   fontSize: '6.3pt',
                   fontWeight: 700,
-                  padding: '2px 10px 6px 10px',
+                  padding: '1px 10px 4px 10px',
                   borderTopLeftRadius: '5px',
                   borderBottomRightRadius: '7px',
                   backgroundColor: '#065f46',
@@ -1095,7 +1126,7 @@ export function VoterSlipCard({
                 alignItems: 'center',
                 justifyContent: 'center',
                 borderRadius: '9999px',
-                padding: '2px 10px 6px 10px',
+                padding: '1px 10px 4px 10px',
                 textAlign: 'center',
                 fontSize: '7pt',
                 fontWeight: 800,
@@ -1115,7 +1146,7 @@ export function VoterSlipCard({
               style={{
                 flex: 1,
                 borderRadius: '7px',
-                padding: '3px 5px',
+                padding: '1px 5px 4px 5px',
                 textAlign: 'center',
                 backgroundColor: '#ffffff',
                 border: '1.3px solid #10b981',
@@ -1152,7 +1183,7 @@ export function VoterSlipCard({
               style={{
                 flex: 1,
                 borderRadius: '7px',
-                padding: '3px 5px',
+                padding: '1px 5px 4px 5px',
                 textAlign: 'center',
                 backgroundColor: '#ffffff',
                 border: '1.3px solid #10b981',
@@ -1260,7 +1291,7 @@ export function VoterSlipCard({
               alignItems: 'center',
               justifyContent: 'center',
               borderRadius: '9999px',
-              padding: '3px 14px 7px 14px',
+              padding: '1px 14px 5px 14px',
               background: 'linear-gradient(180deg, #065f46 0%, #064e3b 100%)',
               border: '1px solid #fde047',
               lineHeight: 1.25,
@@ -1333,7 +1364,7 @@ export function VoterSlipCard({
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '3px 14px 7px 14px',
+                  padding: '1px 14px 5px 14px',
                   borderRadius: '4px',
                   background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%)',
                   border: '1px solid #fecaca',
@@ -1510,7 +1541,7 @@ export function VoterSlipCard({
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '2px 10px 6px 10px',
+                  padding: '1px 10px 4px 10px',
                   borderRadius: '9999px',
                   backgroundColor: '#065f46',
                   border: '1px solid #fde047',
@@ -1673,7 +1704,7 @@ export function VoterSlipCard({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '5px',
-                padding: '3px 14px 7px 14px',
+                padding: '1px 14px 5px 14px',
                 fontSize: '7.5pt',
                 fontWeight: 800,
                 color: '#fde047',
