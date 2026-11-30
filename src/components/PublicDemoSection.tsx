@@ -378,7 +378,7 @@ export function PublicDemoSection({ onRequestSignIn }: PublicDemoSectionProps) {
             ref={(el) => {
               bwCaptureRefs.current[idx] = el;
             }}
-            className="w-[300px] h-[450px]"
+            className="w-[320px] h-[480px]"
             style={{ backgroundColor: '#ffffff' }}
           >
             <VoterSlipCard voter={voter} config={demoConfig} compact={true} monochrome={true} />

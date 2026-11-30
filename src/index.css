@@ -19,12 +19,50 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Force exact color fidelity for Voter Slip previews & PNG export */
+/* Force exact color fidelity and crisp Bengali diacritic spacing on Voter Slip cards */
 .voter-slip-print-exact,
 .voter-slip-print-exact * {
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
   color-adjust: exact !important;
+}
+
+.slip-card {
+  display: flex;
+  flex-direction: column;
+  font-family: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+}
+
+.slip-card h1,
+.slip-card h2,
+.slip-card h3,
+.slip-card p,
+.slip-card div,
+.slip-card span {
+  line-height: 1.45 !important;
+  letter-spacing: normal !important;
+}
+
+.slip-card .voter-half {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.slip-card .cut-divider {
+  flex: 0 0 auto;
+}
+
+.slip-card .candidate-half {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
 }
 
 /* A4 Landscape Paper Print Layout (297mm x 210mm, 5mm margin -> 287mm x 200mm usable) */
@@ -80,7 +118,7 @@
     background: #ffffff !important;
   }
 
-  /* 6-Up A4 Landscape Grid (3 columns x 2 rows) fitted strictly inside 200mm height */
+  /* 6-Up A4 Landscape Grid (3 top x 3 bottom) fitted strictly inside 200mm height */
   .a4-landscape-grid {
     display: grid !important;
     grid-template-columns: repeat(3, 80mm) !important;

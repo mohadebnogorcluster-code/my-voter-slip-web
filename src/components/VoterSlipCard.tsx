@@ -16,7 +16,6 @@ interface VoterSlipCardProps {
 export function VoterSlipCard({
   voter,
   config,
-  compact = true,
   monochrome = false,
 }: VoterSlipCardProps) {
   const electionTitle = config.electionNameYear.trim() || 'ইউনিয়ন পরিষদ নির্বাচন - ২০২৬';
@@ -45,263 +44,311 @@ export function VoterSlipCard({
     printerParts.push(`মুদ্রণে: ${config.printerNameAddress.trim()}`);
   }
   if (config.printQuantity?.trim()) {
-    printerParts.push(`কপি: ${toBanglaDigits(config.printQuantity.trim())}`);
+    printerParts.push(`সংখ্যা: ${toBanglaDigits(config.printQuantity.trim())}`);
   }
   if (config.printDate?.trim()) {
     printerParts.push(`তারিখ: ${toBanglaDigits(config.printDate.trim())}`);
   }
   const printerLine = printerParts.join(' | ');
 
-  // Strict EC 2026 Compliance: 8cm x 12cm (80mm x 120mm / 2:3 portrait ratio).
-  // Uses explicit hex/rgba colors everywhere so html2canvas renders cleanly without oklch errors.
+  // Strict EC 2026 80mm x 120mm (8cm x 12cm / 2:3 ratio) card
+  // Explicit 50%/50% equal split (.voter-half & .candidate-half) with no overflow:hidden on text containers.
+  // Pure hex/rgba colors throughout so html2canvas exports cleanly without Tailwind oklch errors.
   return (
     <article
-      className={`voter-slip-print-exact a4-slip-card relative w-full overflow-hidden flex flex-col justify-between rounded-[10px] ${
-        compact ? 'text-[10px]' : 'text-[10.5px]'
-      }`}
+      className="slip-card voter-slip-print-exact a4-slip-card relative w-full h-full rounded-[8px] box-border"
       style={{
         aspectRatio: '2 / 3',
+        display: 'flex',
+        flexDirection: 'column',
         fontFamily: "'Hind Siliguri', sans-serif",
         background: monochrome
           ? '#ffffff'
-          : 'linear-gradient(158deg, #f0fdf4 0%, #ffffff 48%, #fff1f2 100%)',
+          : 'linear-gradient(180deg, #dcfce7 0%, #ffffff 50%, #bbf7d0 100%)',
         color: '#000000',
-        border: monochrome ? '2px solid #000000' : '3px solid #006A4E',
-        boxShadow: monochrome ? 'none' : '0 4px 14px rgba(0, 106, 78, 0.12)',
+        border: monochrome ? '1.8px solid #000000' : '1.5px solid #065f46',
+        boxShadow: monochrome ? 'none' : '0 4px 14px rgba(6, 95, 70, 0.14)',
       }}
     >
-      {/* TOP SECTION: Voter Information */}
-      <div className="flex flex-col">
-        {/* Top Patriotic Accent Bar (Red-Green theme) */}
-        {!monochrome && (
+      {/* TOP HALF (50%): Voter Information */}
+      <div
+        className="voter-half"
+        style={{
+          flex: '1 1 0%',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '2px',
+          padding: '6px 7px 4px 7px',
+        }}
+      >
+        {/* Election Header Banner */}
+        <div
+          style={{
+            borderRadius: '9999px',
+            padding: '2px 8px',
+            textAlign: 'center',
+            backgroundColor: monochrome ? '#ffffff' : '#065f46',
+            border: monochrome ? '1.4px solid #000000' : '1px solid #047857',
+          }}
+        >
           <div
-            className="h-[4px] w-full flex"
-            aria-hidden="true"
+            style={{
+              fontSize: '8.8pt',
+              fontWeight: 800,
+              color: monochrome ? '#000000' : '#fef08a',
+            }}
           >
-            <div className="h-full w-[65%]" style={{ backgroundColor: '#006A4E' }} />
-            <div className="h-full w-[35%]" style={{ backgroundColor: '#F42A41' }} />
-          </div>
-        )}
-
-        {/* Election Header Capsule */}
-        <div className="px-2.5 pt-1.5">
-          <div
-            className="rounded-full px-2.5 py-[3px] text-center"
-            style={
-              monochrome
-                ? {
-                    backgroundColor: '#ffffff',
-                    border: '1.5px solid #000000',
-                  }
-                : {
-                    backgroundColor: '#006A4E',
-                    border: '1px solid #004d38',
-                  }
-            }
-          >
-            <div
-              className="leading-tight tracking-tight font-extrabold text-[1.22em] truncate"
-              style={{ color: monochrome ? '#000000' : '#ffffff' }}
-            >
-              {electionTitle}
-            </div>
+            {electionTitle}
           </div>
         </div>
 
-        {/* Administrative Location & Center Information */}
+        {/* Administrative Area & Center Summary */}
         <div
-          className="px-2.5 pt-1 pb-1 text-center text-[0.84em] leading-snug space-y-[1px]"
-          style={{ color: '#000000' }}
+          style={{
+            textAlign: 'center',
+            fontSize: '6.6pt',
+            color: '#000000',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1px',
+          }}
         >
-          <div className="truncate font-medium">
+          <div style={{ fontWeight: 500 }}>
             {voter.division || '—'} · {voter.district || '—'} · {voter.upazila || '—'}
           </div>
-          <div className="truncate font-semibold">
+          <div style={{ fontWeight: 600 }}>
             ইউনিয়ন: {voter.union || '—'} | ওয়ার্ড নং: {wardText} | এলাকা কোড:{' '}
-            <span className="font-extrabold tabular-nums">{areaCodeText}</span>
+            <span className="tabular-nums" style={{ fontWeight: 800 }}>
+              {areaCodeText}
+            </span>
           </div>
-          <div className="truncate font-extrabold text-[1.06em]">
+          <div
+            style={{
+              fontSize: '7.2pt',
+              fontWeight: 800,
+              color: monochrome ? '#000000' : '#065f46',
+            }}
+          >
             ভোট কেন্দ্র: {centerDisplay}
           </div>
         </div>
 
-        {/* Voter Serial Capsule (Prominent) */}
-        <div className="px-3 pb-1 flex items-center justify-center">
+        {/* Voter Serial No. Badge */}
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
           <div
-            className="rounded-full px-4 py-[2px] text-center min-w-[64%] flex items-center justify-center gap-2"
-            style={
-              monochrome
-                ? {
-                    backgroundColor: '#ffffff',
-                    border: '1.8px solid #000000',
-                  }
-                : {
-                    backgroundColor: '#F42A41',
-                    border: '1.5px solid #006A4E',
-                  }
-            }
+            style={{
+              borderRadius: '9999px',
+              padding: '1px 12px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '5px',
+              backgroundColor: monochrome ? '#ffffff' : '#047857',
+              border: monochrome ? '1.5px solid #000000' : '1px solid #065f46',
+            }}
           >
             <span
-              className="font-bold text-[0.94em] leading-none"
-              style={{ color: monochrome ? '#000000' : '#ffffff' }}
+              style={{
+                fontSize: '7.5pt',
+                fontWeight: 700,
+                color: monochrome ? '#000000' : '#ffffff',
+              }}
             >
               ভোটার ক্রমিক নং:
             </span>
             <span
-              className="font-extrabold text-[1.52em] leading-none tabular-nums"
-              style={{ color: monochrome ? '#000000' : '#ffffff' }}
+              className="tabular-nums"
+              style={{
+                fontSize: '9.5pt',
+                fontWeight: 800,
+                color: monochrome ? '#000000' : '#fef08a',
+              }}
             >
               {serialText}
             </span>
           </div>
         </div>
 
-        {/* Voter Details 2-Column Grid (13-digit Voter ID intentionally removed for clarity) */}
-        <div className="px-2 pb-1 flex items-stretch gap-1.5">
-          {/* Left Column (66%): Name, Father, Mother, Address */}
+        {/* Voter Details 2-Column Row (13-digit Voter ID omitted for clarity) */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'stretch',
+            gap: '5px',
+          }}
+        >
+          {/* Left Box (66%): Voter Name, Father, Mother, Address */}
           <div
-            className="w-[66%] rounded-[7px] overflow-hidden flex flex-col"
-            style={
-              monochrome
-                ? {
-                    backgroundColor: '#ffffff',
-                    border: '1.5px solid #000000',
-                  }
-                : {
-                    backgroundColor: '#ffffff',
-                    border: '1.5px solid #006A4E',
-                  }
-            }
+            style={{
+              width: '66%',
+              borderRadius: '6px',
+              backgroundColor: '#ffffff',
+              border: monochrome ? '1.3px solid #000000' : '1px solid #10b981',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              paddingBottom: '3px',
+            }}
           >
-            <div
-              className="text-[0.8em] px-2 py-[1px] self-start rounded-br-[6px] font-bold"
-              style={
-                monochrome
-                  ? {
-                      backgroundColor: '#ffffff',
-                      color: '#000000',
-                      borderBottom: '1px solid #000000',
-                      borderRight: '1px solid #000000',
-                    }
-                  : {
-                      backgroundColor: '#006A4E',
-                      color: '#ffffff',
-                    }
-              }
-            >
-              ভোটারের নাম
+            <div style={{ display: 'flex', alignItems: 'flex-start' }}>
+              <span
+                style={{
+                  fontSize: '6.5pt',
+                  fontWeight: 700,
+                  padding: '1px 7px',
+                  borderTopLeftRadius: '5px',
+                  borderBottomRightRadius: '6px',
+                  backgroundColor: monochrome ? '#ffffff' : '#065f46',
+                  color: monochrome ? '#000000' : '#ffffff',
+                  borderBottom: monochrome ? '1px solid #000000' : 'none',
+                  borderRight: monochrome ? '1px solid #000000' : 'none',
+                }}
+              >
+                ভোটারের নাম
+              </span>
             </div>
 
             <div
-              className="px-2 pt-[2px] pb-[2px] font-extrabold text-[1.34em] leading-tight truncate"
-              style={{ color: '#000000' }}
+              style={{
+                padding: '1px 6px',
+                fontSize: '9.5pt',
+                fontWeight: 800,
+                color: '#000000',
+              }}
             >
               {voter.name || '—'}
             </div>
 
             <div
-              className="mx-1.5"
               style={{
-                borderTop: monochrome ? '1px solid #000000' : '1px solid rgba(0, 106, 78, 0.28)',
+                margin: '1px 6px',
+                borderTop: monochrome
+                  ? '1px solid #000000'
+                  : '1px solid rgba(16, 185, 129, 0.35)',
               }}
             />
 
             <div
-              className="px-2 py-1 space-y-[2px] text-[0.92em] leading-tight flex-1 flex flex-col justify-center"
-              style={{ color: '#000000' }}
+              style={{
+                padding: '1px 6px',
+                fontSize: '7.1pt',
+                color: '#000000',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '1px',
+              }}
             >
               {config.showFatherMother && (
                 <>
-                  <div className="truncate">
-                    <span className="font-bold">পিতা:</span>{' '}
-                    <span className="font-semibold">{voter.fatherName || '—'}</span>
+                  <div>
+                    <span style={{ fontWeight: 700 }}>পিতা:</span>{' '}
+                    <span style={{ fontWeight: 600 }}>{voter.fatherName || '—'}</span>
                   </div>
-                  <div className="truncate">
-                    <span className="font-bold">মাতা:</span>{' '}
-                    <span className="font-semibold">{voter.motherName || '—'}</span>
+                  <div>
+                    <span style={{ fontWeight: 700 }}>মাতা:</span>{' '}
+                    <span style={{ fontWeight: 600 }}>{voter.motherName || '—'}</span>
                   </div>
                 </>
               )}
               {config.showAddress && (
-                <div className="truncate">
-                  <span className="font-bold">ঠিকানা:</span>{' '}
-                  <span className="font-medium">{voter.address || '—'}</span>
+                <div>
+                  <span style={{ fontWeight: 700 }}>ঠিকানা:</span>{' '}
+                  <span style={{ fontWeight: 500 }}>{voter.address || '—'}</span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Right Column (34%): Gender Badge, Building, Polling Room */}
-          <div className="w-[34%] flex flex-col gap-1">
+          {/* Right Column (34%): Gender, Building Name, Room No. */}
+          <div
+            style={{
+              width: '34%',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              gap: '3px',
+            }}
+          >
             <div
-              className="rounded-full py-[2px] px-1.5 text-center leading-tight font-extrabold text-[0.92em]"
-              style={
-                monochrome
-                  ? {
-                      backgroundColor: '#ffffff',
-                      border: '1.5px solid #000000',
-                      color: '#000000',
-                    }
-                  : {
-                      backgroundColor: '#006A4E',
-                      color: '#ffffff',
-                    }
-              }
+              style={{
+                borderRadius: '9999px',
+                padding: '1px 5px',
+                textAlign: 'center',
+                fontSize: '7.2pt',
+                fontWeight: 800,
+                backgroundColor: monochrome ? '#ffffff' : '#047857',
+                color: monochrome ? '#000000' : '#ffffff',
+                border: monochrome ? '1.3px solid #000000' : '1px solid #065f46',
+              }}
             >
               {genderText}
             </div>
 
             <div
-              className="rounded-[6px] px-1 py-[2px] text-center flex-1 flex flex-col justify-center"
-              style={
-                monochrome
-                  ? {
-                      backgroundColor: '#ffffff',
-                      border: '1.5px solid #000000',
-                    }
-                  : {
-                      backgroundColor: '#f0fdf4',
-                      border: '1.2px solid #006A4E',
-                    }
-              }
+              style={{
+                flex: 1,
+                borderRadius: '6px',
+                padding: '2px 4px',
+                textAlign: 'center',
+                backgroundColor: '#ffffff',
+                border: monochrome ? '1.3px solid #000000' : '1px solid #10b981',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+              }}
             >
               <div
-                className="font-bold text-[0.76em] leading-none"
-                style={{ color: monochrome ? '#000000' : '#006A4E' }}
+                style={{
+                  fontSize: '6.5pt',
+                  fontWeight: 700,
+                  color: monochrome ? '#000000' : '#047857',
+                }}
               >
                 ভবন
               </div>
               <div
-                className="font-extrabold text-[0.88em] leading-tight mt-[2px] break-words line-clamp-2"
-                style={{ color: '#000000' }}
+                style={{
+                  fontSize: '7pt',
+                  fontWeight: 800,
+                  color: '#000000',
+                  wordBreak: 'break-word',
+                }}
               >
                 {buildingText}
               </div>
             </div>
 
             <div
-              className="rounded-[6px] px-1 py-[2px] text-center flex-1 flex flex-col justify-center"
-              style={
-                monochrome
-                  ? {
-                      backgroundColor: '#ffffff',
-                      border: '1.5px solid #000000',
-                    }
-                  : {
-                      backgroundColor: '#fff1f2',
-                      border: '1.2px solid #F42A41',
-                    }
-              }
+              style={{
+                flex: 1,
+                borderRadius: '6px',
+                padding: '2px 4px',
+                textAlign: 'center',
+                backgroundColor: '#ffffff',
+                border: monochrome ? '1.3px solid #000000' : '1px solid #10b981',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+              }}
             >
               <div
-                className="font-bold text-[0.76em] leading-none"
-                style={{ color: monochrome ? '#000000' : '#F42A41' }}
+                style={{
+                  fontSize: '6.5pt',
+                  fontWeight: 700,
+                  color: monochrome ? '#000000' : '#047857',
+                }}
               >
                 কক্ষ নং
               </div>
               <div
-                className="font-extrabold text-[1.46em] leading-none mt-[2px] tabular-nums"
-                style={{ color: '#000000' }}
+                className="tabular-nums"
+                style={{
+                  fontSize: '9.5pt',
+                  fontWeight: 800,
+                  color: monochrome ? '#000000' : '#065f46',
+                }}
               >
                 {roomText}
               </div>
@@ -310,71 +357,104 @@ export function VoterSlipCard({
         </div>
       </div>
 
-      {/* HORIZONTAL SCISSOR CUT SEPARATOR */}
-      <div className="relative px-2 py-[3px] flex items-center">
+      {/* CENTER SCISSOR CUT LINE (50% Midpoint) */}
+      <div
+        className="cut-divider"
+        style={{
+          position: 'relative',
+          padding: '2px 7px',
+          display: 'flex',
+          alignItems: 'center',
+          flex: '0 0 auto',
+        }}
+      >
         <div
-          className="w-full"
           style={{
-            borderTop: monochrome ? '1.5px dashed #000000' : '1.5px dashed #F42A41',
+            width: '100%',
+            borderTop: monochrome ? '1.5px dashed #000000' : '1.5px dashed #047857',
           }}
         />
         <div
-          className="absolute right-3.5 px-1 flex items-center"
           style={{
-            backgroundColor: monochrome ? '#ffffff' : '#fef2f2',
-            color: monochrome ? '#000000' : '#F42A41',
+            position: 'absolute',
+            right: '12px',
+            padding: '0 4px',
+            borderRadius: '9999px',
+            backgroundColor: '#ffffff',
+            color: monochrome ? '#000000' : '#065f46',
+            display: 'flex',
+            alignItems: 'center',
           }}
         >
           <Scissors className="w-3 h-3" />
         </div>
       </div>
 
-      {/* BOTTOM SECTION: Candidate Campaign Information & Mandatory Printer's Line */}
-      <div className="flex-1 flex flex-col justify-between px-2 pb-1.5 pt-[1px]">
+      {/* BOTTOM HALF (50%): Candidate Information & Mandatory Printer's Line */}
+      <div
+        className="candidate-half"
+        style={{
+          flex: '1 1 0%',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '2px',
+          padding: '4px 7px 6px 7px',
+        }}
+      >
         {/* Candidate Post & Name */}
-        <div className="text-center">
-          <div
-            className="inline-block px-3 py-[1px] rounded-full text-[0.9em] font-bold leading-tight"
-            style={
-              monochrome
-                ? {
-                    backgroundColor: '#ffffff',
-                    color: '#000000',
-                    border: '1.3px solid #000000',
-                  }
-                : {
-                    backgroundColor: '#006A4E',
-                    color: '#ffffff',
-                  }
-            }
-          >
-            {postTitle}
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <div>
+            <span
+              style={{
+                display: 'inline-block',
+                borderRadius: '9999px',
+                padding: '1px 10px',
+                fontSize: '7.5pt',
+                fontWeight: 700,
+                backgroundColor: monochrome ? '#ffffff' : '#065f46',
+                color: monochrome ? '#000000' : '#fef08a',
+                border: monochrome ? '1.2px solid #000000' : '1px solid #047857',
+              }}
+            >
+              {postTitle}
+            </span>
           </div>
           <div
-            className="font-extrabold text-[1.24em] leading-tight mt-[2px] truncate"
-            style={{ color: '#000000' }}
+            style={{
+              fontSize: '9.5pt',
+              fontWeight: 800,
+              color: '#000000',
+            }}
           >
             {candidateTitle}
           </div>
         </div>
 
-        {/* Candidate Photo + Election Symbol 2-Column Row */}
-        <div className="grid grid-cols-2 gap-2 items-center my-auto py-[2px]">
+        {/* Candidate Photo & Symbol 2-Column Box */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: '6px',
+            alignItems: 'center',
+          }}
+        >
           {/* Left: Candidate Photo */}
-          <div className="flex justify-center">
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
             <div
-              className="rounded-[7px] overflow-hidden flex items-center justify-center w-[58px] h-[70px]"
-              style={
-                monochrome
-                  ? {
-                      backgroundColor: '#ffffff',
-                      border: '1.5px solid #000000',
-                    }
-                  : {
-                      backgroundColor: '#ffffff',
-                      border: '2px solid #006A4E',
-                    }
-              }
+              style={{
+                width: '54px',
+                height: '64px',
+                borderRadius: '6px',
+                overflow: 'hidden',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: '#ffffff',
+                border: monochrome ? '1.4px solid #000000' : '1.2px solid #10b981',
+              }}
             >
               {config.candidatePhotoUrl ? (
                 <img
@@ -382,128 +462,156 @@ export function VoterSlipCard({
                   alt={rawCandidate || 'প্রার্থীর ছবি'}
                   crossOrigin="anonymous"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                  style={
-                    monochrome
-                      ? { filter: 'grayscale(100%) contrast(120%)' }
-                      : undefined
-                  }
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    filter: monochrome ? 'grayscale(100%) contrast(120%)' : undefined,
+                  }}
                 />
               ) : (
                 <div
-                  className="w-full h-full flex flex-col items-center justify-center"
                   style={{
-                    backgroundColor: monochrome ? '#ffffff' : '#f8fafc',
-                    color: monochrome ? '#334155' : '#94a3b8',
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: monochrome ? '#ffffff' : '#f0fdf4',
+                    color: monochrome ? '#334155' : '#047857',
                   }}
                 >
-                  <UserIcon className="w-6 h-6" />
-                  <span className="text-[7.5px] mt-0.5 font-semibold">প্রার্থীর ছবি</span>
+                  <UserIcon className="w-5 h-5" />
+                  <span style={{ fontSize: '6.5pt', fontWeight: 600 }}>প্রার্থীর ছবি</span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Right: Election Symbol & Conditional Label (Never renders nill/null) */}
-          <div className="flex flex-col items-center justify-center text-center">
+          {/* Right: Election Symbol & Conditional Label (Never shows nill/null) */}
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
+              gap: '2px',
+            }}
+          >
             {symbolLabel && (
               <div
-                className="text-[0.94em] font-extrabold leading-tight mb-[2px] truncate max-w-full"
-                style={{ color: monochrome ? '#000000' : '#006A4E' }}
+                style={{
+                  fontSize: '7.5pt',
+                  fontWeight: 800,
+                  color: monochrome ? '#000000' : '#065f46',
+                }}
               >
                 {symbolLabel}
               </div>
             )}
 
-            <div className="relative flex flex-col items-center">
+            <div
+              style={{
+                width: '54px',
+                height: '54px',
+                borderRadius: '9999px',
+                padding: '3px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: '#ffffff',
+                border: monochrome ? '1.6px solid #000000' : '1.5px solid #047857',
+              }}
+            >
               <div
-                className="rounded-full p-[2px] flex items-center justify-center w-[60px] h-[60px]"
-                style={
-                  monochrome
-                    ? {
-                        backgroundColor: '#ffffff',
-                        border: '1.8px solid #000000',
-                      }
-                    : {
-                        backgroundColor: '#ffffff',
-                        border: '2px solid #F42A41',
-                      }
-                }
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  borderRadius: '9999px',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '3px',
+                  backgroundColor: '#ffffff',
+                  border: monochrome ? '1px solid #000000' : '1px solid #10b981',
+                }}
               >
-                <div
-                  className="w-full h-full rounded-full overflow-hidden flex items-center justify-center p-1"
-                  style={{
-                    backgroundColor: '#ffffff',
-                    border: monochrome ? '1.2px solid #000000' : '1.5px solid #006A4E',
-                  }}
-                >
-                  {config.symbolPhotoUrl ? (
-                    <img
-                      src={config.symbolPhotoUrl}
-                      alt={cleanSymbolName || 'নির্বাচনী প্রতীক'}
-                      crossOrigin="anonymous"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain"
-                      style={
-                        monochrome
-                          ? { filter: 'grayscale(100%) contrast(120%)' }
-                          : undefined
-                      }
-                    />
-                  ) : (
-                    <svg
-                      viewBox="0 0 64 64"
-                      className="w-4/5 h-4/5"
-                      style={{ color: monochrome ? '#000000' : '#006A4E' }}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M46 10L54 18L26 46L14 50L18 38L46 10Z" />
-                      <path d="M39 17L47 25" />
-                      <path d="M14 50L25 39" />
-                      <circle cx="29" cy="35" r="2.2" fill="currentColor" />
-                    </svg>
-                  )}
-                </div>
+                {config.symbolPhotoUrl ? (
+                  <img
+                    src={config.symbolPhotoUrl}
+                    alt={cleanSymbolName || 'নির্বাচনী প্রতীক'}
+                    crossOrigin="anonymous"
+                    referrerPolicy="no-referrer"
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      filter: monochrome ? 'grayscale(100%) contrast(120%)' : undefined,
+                    }}
+                  />
+                ) : (
+                  <svg
+                    viewBox="0 0 64 64"
+                    style={{
+                      width: '80%',
+                      height: '80%',
+                      color: monochrome ? '#000000' : '#065f46',
+                    }}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M46 10L54 18L26 46L14 50L18 38L46 10Z" />
+                    <path d="M39 17L47 25" />
+                    <path d="M14 50L25 39" />
+                    <circle cx="29" cy="35" r="2.2" fill="currentColor" />
+                  </svg>
+                )}
               </div>
             </div>
           </div>
         </div>
 
         {/* Vote Appeal Banner + Mandatory Printer's Line */}
-        <div className="space-y-[2px]">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           <div
-            className="rounded-full py-[2px] px-2.5 text-center text-[0.92em] leading-tight flex items-center justify-center gap-1.5 font-extrabold"
-            style={
-              monochrome
-                ? {
-                    backgroundColor: '#ffffff',
-                    border: '1.8px solid #000000',
-                    color: '#000000',
-                  }
-                : {
-                    backgroundColor: '#F42A41',
-                    color: '#ffffff',
-                  }
-            }
+            style={{
+              borderRadius: '9999px',
+              padding: '2px 8px',
+              textAlign: 'center',
+              fontSize: '7.8pt',
+              fontWeight: 800,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '5px',
+              backgroundColor: monochrome ? '#ffffff' : '#065f46',
+              color: monochrome ? '#000000' : '#fef08a',
+              border: monochrome ? '1.5px solid #000000' : '1px solid #047857',
+            }}
           >
             <span aria-hidden="true">★</span>
-            <span className="truncate">{footerText}</span>
+            <span>{footerText}</span>
             <span aria-hidden="true">★</span>
           </div>
 
           {printerLine && (
             <div
-              className="text-center text-[0.74em] leading-tight pt-[2px] px-1 truncate font-semibold"
               style={{
-                color: monochrome ? '#000000' : '#1e293b',
+                textAlign: 'center',
+                fontSize: '6.5pt',
+                fontWeight: 600,
+                padding: '2px 4px 0 4px',
+                color: monochrome ? '#000000' : '#065f46',
                 borderTop: monochrome
                   ? '1px dotted #000000'
-                  : '1px dotted rgba(0, 106, 78, 0.35)',
+                  : '1px dotted rgba(6, 95, 70, 0.45)',
               }}
             >
               {printerLine}

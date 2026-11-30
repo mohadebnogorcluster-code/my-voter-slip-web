@@ -199,7 +199,7 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
             <Share2 className="w-5 h-5 text-emerald-700 shrink-0" />
             <div>
               <h2 id="share-color-slip-title" className="text-base font-bold text-slate-900">
-                লাল-সবুজ রঙিন ভোটার স্লিপ শেয়ার (৮×১২ সেমি)
+                রঙিন ভোটার স্লিপ শেয়ার — সবুজ থিম (৮×১২ সেমি)
               </h2>
               <p className="text-xs text-slate-500">
                 {voter.name} · ভোটার ক্রমিক নং {serialDisplay || '—'} — উচ্চ-রেজল্যুশন PNG ডাউনলোড ও শেয়ারের জন্য প্রস্তুত
@@ -219,18 +219,18 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
         <div className="p-5 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
           {/* Left: Full Color Single Slip Preview */}
           <div className="md:col-span-6 flex flex-col items-center">
-            <div className="w-full max-w-[300px]">
+            <div className="w-full max-w-[320px]">
               <VoterSlipCard voter={voter} config={config} compact={true} monochrome={false} />
             </div>
             <div className="mt-2.5 flex items-center gap-2 text-xs text-slate-500">
               {generating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
-                  <span>লাল-সবুজ HD PNG তৈরি হচ্ছে...</span>
+                  <span>সবুজ থিম HD PNG তৈরি হচ্ছে...</span>
                 </>
               ) : pngBlob ? (
                 <span className="text-emerald-700 font-medium">
-                  লাল-সবুজ PNG ছবি (১২০০×১৮০০px) প্রস্তুত
+                  সবুজ থিম PNG ছবি (১২৮০×১৯২০px) প্রস্তুত
                 </span>
               ) : null}
             </div>
@@ -338,14 +338,14 @@ export function ShareColorSlipModal({ voter, config, onClose }: ShareColorSlipMo
           </div>
         </div>
 
-        {/* Offscreen High-Resolution Capture Container (Always Full Red-Green Color, 8cm x 12cm ratio -> 1200x1800 at scale 4) */}
+        {/* Offscreen High-Resolution Capture Container (Emerald Green Theme, 8cm x 12cm ratio -> 1280x1920 at scale 4) */}
         <div
           aria-hidden="true"
           className="fixed -left-[9999px] top-0 pointer-events-none opacity-100"
         >
           <div
             ref={captureRef}
-            className="w-[300px] h-[450px]"
+            className="w-[320px] h-[480px]"
             style={{ backgroundColor: '#ffffff' }}
           >
             <VoterSlipCard voter={voter} config={config} compact={false} monochrome={false} />

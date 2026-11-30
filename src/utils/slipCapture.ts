@@ -34,6 +34,15 @@ async function renderElementToCanvas(
       clonedDoc.documentElement.style.backgroundColor = '#ffffff';
       clonedDoc.body.style.color = '#000000';
       clonedDoc.body.style.backgroundColor = '#ffffff';
+      clonedDoc.body.style.letterSpacing = 'normal';
+
+      const textNodes = clonedDoc.querySelectorAll<HTMLElement>(
+        '.slip-card, .slip-card h1, .slip-card h2, .slip-card h3, .slip-card p, .slip-card div, .slip-card span'
+      );
+      textNodes.forEach((node) => {
+        node.style.letterSpacing = 'normal';
+        node.style.lineHeight = '1.45';
+      });
     },
   });
 }

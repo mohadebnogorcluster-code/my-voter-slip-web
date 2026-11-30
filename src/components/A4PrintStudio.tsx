@@ -540,7 +540,7 @@ export function A4PrintStudio({
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
                   <span className="font-medium">
                     এ৪ ল্যান্ডস্কেপ পাতা {formatBnNumber(pageIdx + 1)} / {formatBnNumber(pages.length)} (
-                    {isMonochrome ? 'সাদাকালো প্রিন্ট ও PDF' : 'লাল-সবুজ রঙিন প্রিভিউ'})
+                    {isMonochrome ? 'সাদাকালো প্রিন্ট ও PDF' : 'রঙিন সবুজ প্রিভিউ'})
                   </span>
                   <span className="tabular-nums">
                     ২৯৭ মিমি × ২১০ মিমি · ৩×২ গ্রিড ({formatBnNumber(pageVoters.length)}/৬টি স্লিপ)
@@ -566,7 +566,7 @@ export function A4PrintStudio({
                             type="button"
                             onClick={() => onShareVoter(voter)}
                             className="no-print absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-white bg-emerald-700/95 rounded-md shadow-sm hover:bg-emerald-800 transition-opacity cursor-pointer"
-                            title="এই স্লিপটি লাল-সবুজ রঙিন PNG হিসেবে শেয়ার করুন"
+                            title="এই স্লিপটি রঙিন সবুজ থিমে PNG হিসেবে শেয়ার করুন"
                           >
                             <Share2 className="w-3 h-3" />
                             রঙিন শেয়ার
@@ -593,7 +593,7 @@ export function A4PrintStudio({
             ref={(el) => {
               bwCaptureRefs.current[idx] = el;
             }}
-            className="w-[300px] h-[450px]"
+            className="w-[320px] h-[480px]"
             style={{ backgroundColor: '#ffffff' }}
           >
             <VoterSlipCard voter={voter} config={config} compact={true} monochrome={true} />
