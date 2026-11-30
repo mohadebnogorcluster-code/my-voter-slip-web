@@ -147,8 +147,9 @@ export async function captureSlipElementToDataUrl(
 ): Promise<string> {
   await waitForFonts();
 
-  const cardWidth = 320;
-  const cardHeight = 480;
+  const rect = element.getBoundingClientRect();
+  const cardWidth = Math.max(Math.round(rect.width), 263);
+  const cardHeight = Math.max(Math.round(rect.height), 372);
   const baseOptions = {
     width: cardWidth,
     height: cardHeight,
@@ -214,9 +215,8 @@ export async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
 }
 
 /**
- * Generates an A4 Landscape PDF (297mm x 210mm) with 6 fixed-size slots per page (3x2 grid).
- * Strictly preserves 8cm x 12cm (2:3) proportions scaled cleanly to fit within 200mm usable height
- * (5mm margins) so all 6 slips remain on a single A4 landscape sheet without overflow.
+ * Generates an A4 Landscape PDF (297mm x 210mm) with 8 slots per page (4 columns x 2 rows).
+ * Uses 5mm margins and 3mm grid gaps so all 4 columns utilize the full 287mm usable width (~69.5mm x 98.5mm per slip).
  */
 export async function generateBwA4PdfFromElements(
   elements: HTMLElement[],
@@ -231,27 +231,25 @@ export async function generateBwA4PdfFromElements(
     compress: true,
   });
 
+  const marginX = 5;
   const marginY = 5;
-  const gapY = 4;
-  const maxRowHeightMm = (210 - marginY * 2 - gapY) / 2; // 98mm per row
-  const cellHeightMm = maxRowHeightMm;
-  const cellWidthMm = Number(((cellHeightMm * 2) / 3).toFixed(2)); // 65.33mm (exact 2:3 ratio)
+  const gapX = 3;
+  const gapY = 3;
+  const cellWidthMm = (297 - marginX * 2 - gapX * 3) / 4; // 69.5mm
+  const cellHeightMm = (210 - marginY * 2 - gapY) / 2; // 98.5mm
 
-  const gapX = 14;
-  const totalGridWidth = cellWidthMm * 3 + gapX * 2;
-  const startX = (297 - totalGridWidth) / 2;
+  const slots: [number, number][] = [];
+  for (let row = 0; row < 2; row += 1) {
+    for (let col = 0; col < 4; col += 1) {
+      slots.push([
+        marginX + col * (cellWidthMm + gapX),
+        marginY + row * (cellHeightMm + gapY),
+      ]);
+    }
+  }
 
-  const slots: [number, number][] = [
-    [startX, marginY],
-    [startX + cellWidthMm + gapX, marginY],
-    [startX + (cellWidthMm + gapX) * 2, marginY],
-    [startX, marginY + cellHeightMm + gapY],
-    [startX + cellWidthMm + gapX, marginY + cellHeightMm + gapY],
-    [startX + (cellWidthMm + gapX) * 2, marginY + cellHeightMm + gapY],
-  ];
-
-  for (let i = 0; i < elements.length; i++) {
-    const slotIdx = i % 6;
+  for (let i = 0; i < elements.length; i += 1) {
+    const slotIdx = i % 8;
     if (i > 0 && slotIdx === 0) {
       pdf.addPage('a4', 'landscape');
     }

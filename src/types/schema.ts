@@ -112,7 +112,7 @@ export interface UserRequest {
   updatedAt: DatabaseDateValue;
 }
 
-export type SlipLayoutMode = '6-up' | '4-up' | '2-up' | '1-up';
+export type SlipLayoutMode = '8-up' | '6-up' | '4-up' | '2-up' | '1-up';
 export type SlipPrintColorMode = 'bw' | 'color';
 
 export interface SlipPrintConfig {

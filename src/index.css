@@ -122,6 +122,18 @@
   line-height: 1.25 !important;
 }
 
+/* Print typography override for narrow ~70mm 8-up A4 slip cards */
+.a4-slip-bw .a4-slip-card,
+.a4-slip-bw .a4-slip-card h1,
+.a4-slip-bw .a4-slip-card h2,
+.a4-slip-bw .a4-slip-card h3,
+.a4-slip-bw .a4-slip-card p,
+.a4-slip-bw .a4-slip-card div,
+.a4-slip-bw .a4-slip-card span {
+  font-family: "Tiro Bangla", "Hind Siliguri", serif !important;
+  line-height: 1.25 !important;
+}
+
 /* A4 Landscape Paper Print Layout (297mm x 210mm, 5mm margin -> 287mm x 200mm usable) */
 @page {
   size: A4 landscape;
@@ -175,35 +187,35 @@
     background: #ffffff !important;
   }
 
-  /* 6-Up A4 Landscape Grid (3 top x 3 bottom) fitted strictly inside 200mm height */
+  /* 8-Up A4 Landscape Grid (4 columns x 2 rows) utilizing full 287mm width with 3mm gap */
   .a4-landscape-grid {
     display: grid !important;
-    grid-template-columns: repeat(3, 80mm) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     grid-template-rows: repeat(2, 98mm) !important;
-    column-gap: 8mm !important;
+    gap: 3mm !important;
+    column-gap: 3mm !important;
     row-gap: 3mm !important;
-    justify-content: center !important;
+    justify-content: stretch !important;
     align-content: start !important;
     width: 100% !important;
   }
 
   .a4-slip-slot {
-    width: 80mm !important;
+    width: 100% !important;
     height: 98mm !important;
     display: flex !important;
     justify-content: center !important;
-    align-items: flex-start !important;
+    align-items: stretch !important;
     overflow: hidden !important;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
-  /* Exact 80mm x 120mm (8cm x 12cm) card scaled proportionally (0.812 -> 97.44mm) to prevent page-2 overflow */
   .a4-slip-slot .a4-slip-card {
-    width: 80mm !important;
-    height: 120mm !important;
-    transform: scale(0.812) !important;
-    transform-origin: top center !important;
+    width: 100% !important;
+    height: 98mm !important;
+    aspect-ratio: auto !important;
+    transform: none !important;
     break-inside: avoid;
     page-break-inside: avoid;
   }

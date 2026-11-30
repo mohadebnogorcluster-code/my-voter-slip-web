@@ -59,12 +59,12 @@ export function A4PrintStudio({
 
   const bwCaptureRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  // Fixed 6 slips per A4 Landscape page (3x2 grid) preserving strict EC 8cm x 12cm ratio
-  const pages = chunkArray(voters, 6);
+  // Fixed 8 slips per A4 Landscape page (4x2 grid, 5mm margin, 3mm gap)
+  const pages = chunkArray(voters, 8);
   const isMonochrome = config.printColorMode !== 'color';
 
   const updateConfig = (patch: Partial<SlipPrintConfig>) => {
-    const next = { ...config, layout: '6-up' as const, ...patch };
+    const next = { ...config, layout: '8-up' as const, ...patch };
     onChangeConfig(next);
     persistLocalPrintConfig(next);
   };
@@ -188,7 +188,7 @@ export function A4PrintStudio({
               এ৪ (A4) ল্যান্ডস্কেপ প্রিন্ট ও পিডিএফ স্টুডিও
             </h1>
             <p className="text-xs text-slate-500 tabular-nums">
-              {formatBnNumber(voters.length)}টি ভোটার স্লিপ · {formatBnNumber(pages.length)}টি এ৪ পাতা · প্রতি পাতায় সর্বোচ্চ ৬টি (৮×১২ সেমি EC মাপ)
+              {formatBnNumber(voters.length)}টি ভোটার স্লিপ · {formatBnNumber(pages.length)}টি এ৪ পাতা · প্রতি পাতায় সর্বোচ্চ ৮টি (৪×২ ল্যান্ডস্কেপ)
             </p>
           </div>
         </div>
@@ -237,15 +237,15 @@ export function A4PrintStudio({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left Controls Panel (Hidden when printing) */}
         <aside className="no-print xl:col-span-4 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-          {/* Fixed 6-up A4 Landscape & Color Mode info */}
+          {/* Fixed 8-up A4 Landscape & Color Mode info */}
           <div className="space-y-3">
             <h2 className="text-sm font-semibold text-slate-900">এ৪ ল্যান্ডস্কেপ প্রিন্ট বিন্যাস</h2>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
               <div className="font-semibold text-slate-900">
-                প্রতি পাতায় ৬টি স্লিপ (৩×২ ল্যান্ডস্কেপ · ৮×১২ সেমি)
+                প্রতি পাতায় ৮টি স্লিপ (৪×২ ল্যান্ডস্কেপ · ~৭০×৯৮ মিমি)
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                নির্বাচন কমিশন ২০২৬ আচরণবিধি অনুযায়ী প্রতিটি স্লিপ ৮×১২ সেমি অনুপাতে থাকবে এবং ১–৬টি স্লিপ একটি A4 ল্যান্ডস্কেপ পাতায় (২৯৭×২১০ মিমি) নিখুঁতভাবে প্রিন্ট ও PDF হবে।
+                ৫ মিমি মার্জিন ও ৩ মিমি গ্যাপসহ ২৯৭×২১০ মিমি A4 ল্যান্ডস্কেপ পাতায় ৪ কলাম × ২ সারিতে ১–৮টি স্লিপ টিপটপ ও সুস্পষ্ট বাংলা ফন্টে (Tiro Bangla) প্রিন্ট ও PDF হবে।
               </p>
             </div>
 
@@ -578,18 +578,18 @@ export function A4PrintStudio({
                     {isMonochrome ? 'সাদাকালো প্রিন্ট ও PDF' : 'রঙিন সবুজ প্রিভিউ'})
                   </span>
                   <span className="tabular-nums">
-                    ২৯৭ মিমি × ২১০ মিমি · ৩×২ গ্রিড ({formatBnNumber(pageVoters.length)}/৬টি স্লিপ)
+                    ২৯৭ মিমি × ২১০ মিমি · ৪×২ গ্রিড ({formatBnNumber(pageVoters.length)}/৮টি স্লিপ)
                   </span>
                 </div>
 
                 <div
-                  className={`a4-page-sheet bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[297mm] p-2.5 sm:p-[5mm] print:p-0 ${
+                  className={`a4-page-sheet bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[297mm] p-[5mm] print:p-0 ${
                     isMonochrome ? 'a4-slip-bw' : ''
                   }`}
                 >
-                  <div className="a4-landscape-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+                  <div className="a4-landscape-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[3mm]">
                     {pageVoters.map((voter) => (
-                      <div key={voter.id} className="a4-slip-slot relative group">
+                      <div key={voter.id} className="a4-slip-slot relative group min-h-[372px]">
                         <VoterSlipCard
                           voter={voter}
                           config={config}
@@ -617,15 +617,15 @@ export function A4PrintStudio({
         </section>
       </div>
 
-      {/* Offscreen Monochrome Capture Nodes for Direct B&W A4 Landscape PDF Export */}
+      {/* Offscreen Monochrome Capture Nodes for Direct B&W A4 Landscape PDF Export (8-up: ~69.5x98.5mm -> 263x372px) */}
       <div
         aria-hidden="true"
-        className="no-print"
+        className="no-print a4-slip-bw"
         style={{
           position: 'fixed',
           left: '-9999px',
           top: '0px',
-          width: '320px',
+          width: '263px',
           pointerEvents: 'none',
         }}
       >
@@ -636,12 +636,12 @@ export function A4PrintStudio({
               bwCaptureRefs.current[idx] = el;
             }}
             style={{
-              width: '320px',
-              height: '480px',
-              minWidth: '320px',
-              maxWidth: '320px',
-              minHeight: '480px',
-              maxHeight: '480px',
+              width: '263px',
+              height: '372px',
+              minWidth: '263px',
+              maxWidth: '263px',
+              minHeight: '372px',
+              maxHeight: '372px',
               overflow: 'hidden',
               backgroundColor: '#ffffff',
             }}
