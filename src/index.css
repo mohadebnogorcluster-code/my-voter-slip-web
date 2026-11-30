@@ -70,6 +70,58 @@
   gap: 2px;
 }
 
+/* Optical vertical centering for html2canvas Hind Siliguri Bengali font metrics */
+.slip-card .badge-pill,
+.slip-card .slip-header,
+.slip-card .serial-badge,
+.slip-card .cand-post-pill,
+.slip-card .red-ribbon,
+.slip-card .vote-appeal-footer {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding-top: 3px !important;
+  padding-bottom: 7px !important;
+  padding-left: 14px !important;
+  padding-right: 14px !important;
+  line-height: 1.25 !important;
+  height: auto !important;
+  min-height: unset !important;
+  box-sizing: border-box !important;
+}
+
+.slip-card .gender-badge,
+.slip-card .voter-label-tab,
+.slip-card .bottom-slogan-pill,
+.slip-card .corner-badge-pill,
+.slip-card .center-badge-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding-top: 2px !important;
+  padding-bottom: 6px !important;
+  padding-left: 10px !important;
+  padding-right: 10px !important;
+  line-height: 1.25 !important;
+  height: auto !important;
+  min-height: unset !important;
+  box-sizing: border-box !important;
+}
+
+.slip-card .badge-pill *,
+.slip-card .slip-header *,
+.slip-card .serial-badge *,
+.slip-card .gender-badge *,
+.slip-card .voter-label-tab *,
+.slip-card .cand-post-pill *,
+.slip-card .red-ribbon *,
+.slip-card .bottom-slogan-pill *,
+.slip-card .vote-appeal-footer *,
+.slip-card .corner-badge-pill *,
+.slip-card .center-badge-pill * {
+  line-height: 1.25 !important;
+}
+
 /* A4 Landscape Paper Print Layout (297mm x 210mm, 5mm margin -> 287mm x 200mm usable) */
 @page {
   size: A4 landscape;

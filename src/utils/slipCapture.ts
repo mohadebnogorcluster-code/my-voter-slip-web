@@ -45,7 +45,12 @@ async function renderElementToCanvas(
         node.style.letterSpacing = '0px';
         node.style.wordSpacing = 'normal';
         node.style.fontFeatureSettings = '"kern" 1, "liga" 1';
-        node.style.lineHeight = '1.4';
+        const isInsideShape = Boolean(
+          node.closest(
+            '.badge-pill, .slip-header, .serial-badge, .gender-badge, .voter-label-tab, .cand-post-pill, .red-ribbon, .bottom-slogan-pill, .vote-appeal-footer, .corner-badge-pill, .center-badge-pill'
+          )
+        );
+        node.style.lineHeight = isInsideShape ? '1.25' : '1.4';
       });
     },
   });

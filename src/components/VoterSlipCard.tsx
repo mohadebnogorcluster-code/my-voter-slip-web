@@ -798,16 +798,20 @@ export function VoterSlipCard({
             }}
           >
             <div
+              className="slip-header"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '4px 12px',
+                padding: '3px 14px 7px 14px',
                 borderRadius: '9999px',
                 background: 'linear-gradient(180deg, #047857 0%, #065f46 100%)',
                 border: '1.4px solid #fde047',
                 boxShadow: '0 2px 6px rgba(6, 95, 70, 0.25)',
                 textAlign: 'center',
+                lineHeight: 1.25,
+                height: 'auto',
+                boxSizing: 'border-box',
               }}
             >
               <span
@@ -816,6 +820,7 @@ export function VoterSlipCard({
                   fontWeight: 800,
                   color: '#fde047',
                   ...BENGALI_TEXT_STYLE,
+                  lineHeight: 1.25,
                 }}
               >
                 {electionTitle}
@@ -826,6 +831,7 @@ export function VoterSlipCard({
           {/* Top-Right Tilted Dark-Green Campaign Badge */}
           {topBadgeLine1 ? (
             <div
+              className="corner-badge-pill"
               style={{
                 flexShrink: 0,
                 transform: 'rotate(-5deg)',
@@ -833,12 +839,15 @@ export function VoterSlipCard({
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '3px 7px',
+                padding: '2px 8px 6px 8px',
                 borderRadius: '6px',
                 background: 'linear-gradient(135deg, #065f46 0%, #064e3b 100%)',
                 border: '1px solid #86efac',
                 boxShadow: '0 2px 5px rgba(6, 78, 59, 0.28)',
                 textAlign: 'center',
+                lineHeight: 1.25,
+                height: 'auto',
+                boxSizing: 'border-box',
               }}
             >
               <span
@@ -848,6 +857,7 @@ export function VoterSlipCard({
                   color: '#fde047',
                   whiteSpace: 'nowrap',
                   ...BENGALI_TEXT_STYLE,
+                  lineHeight: 1.25,
                 }}
               >
                 {topBadgeLine1}
@@ -860,6 +870,7 @@ export function VoterSlipCard({
                     color: '#ffffff',
                     whiteSpace: 'nowrap',
                     ...BENGALI_TEXT_STYLE,
+                    lineHeight: 1.25,
                   }}
                 >
                   {topBadgeLine2}
@@ -890,14 +901,18 @@ export function VoterSlipCard({
           </div>
 
           <div
+            className="center-badge-pill"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '3px 12px',
+              padding: '2px 10px 6px 10px',
               borderRadius: '9999px',
               backgroundColor: '#ecfdf5',
               border: '1px solid #10b981',
+              lineHeight: 1.25,
+              height: 'auto',
+              boxSizing: 'border-box',
             }}
           >
             <span
@@ -906,6 +921,7 @@ export function VoterSlipCard({
                 fontWeight: 800,
                 color: '#065f46',
                 ...BENGALI_TEXT_STYLE,
+                lineHeight: 1.25,
               }}
             >
               ভোট কেন্দ্র: {centerDisplay}
@@ -916,16 +932,20 @@ export function VoterSlipCard({
         {/* Voter Serial No. Green Pill */}
         <div style={{ display: 'flex', justifyContent: 'center' }}>
           <div
+            className="serial-badge"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: '5px',
-              padding: '3px 14px',
+              padding: '3px 14px 7px 14px',
               borderRadius: '9999px',
               background: 'linear-gradient(180deg, #059669 0%, #047857 100%)',
               border: '1.2px solid #064e3b',
               boxShadow: '0 2px 4px rgba(4, 120, 87, 0.2)',
+              lineHeight: 1.25,
+              height: 'auto',
+              boxSizing: 'border-box',
             }}
           >
             <span
@@ -934,6 +954,7 @@ export function VoterSlipCard({
                 fontWeight: 700,
                 color: '#ffffff',
                 ...BENGALI_TEXT_STYLE,
+                lineHeight: 1.25,
               }}
             >
               ভোটার ক্রমিক নং:
@@ -945,6 +966,7 @@ export function VoterSlipCard({
                 fontWeight: 800,
                 color: '#fde047',
                 ...BENGALI_TEXT_STYLE,
+                lineHeight: 1.25,
               }}
             >
               {serialText}
@@ -970,24 +992,28 @@ export function VoterSlipCard({
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              paddingBottom: '4px',
+              paddingBottom: '6px',
               boxShadow: '0 1px 4px rgba(6, 95, 70, 0.08)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'flex-start' }}>
               <span
+                className="voter-label-tab"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '6.3pt',
                   fontWeight: 700,
-                  padding: '2px 9px',
+                  padding: '2px 10px 6px 10px',
                   borderTopLeftRadius: '5px',
                   borderBottomRightRadius: '7px',
                   backgroundColor: '#065f46',
                   color: '#ffffff',
                   ...BENGALI_TEXT_STYLE,
+                  lineHeight: 1.25,
+                  height: 'auto',
+                  boxSizing: 'border-box',
                 }}
               >
                 ভোটারের নাম
@@ -1015,7 +1041,7 @@ export function VoterSlipCard({
 
             <div
               style={{
-                padding: '1px 7px',
+                padding: '1px 7px 2px 7px',
                 fontSize: '6.9pt',
                 color: '#0f172a',
                 display: 'flex',
@@ -1056,12 +1082,13 @@ export function VoterSlipCard({
             }}
           >
             <div
+              className="gender-badge"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 borderRadius: '9999px',
-                padding: '3px 10px',
+                padding: '2px 10px 6px 10px',
                 textAlign: 'center',
                 fontSize: '7pt',
                 fontWeight: 800,
@@ -1069,6 +1096,9 @@ export function VoterSlipCard({
                 color: '#ffffff',
                 border: '1px solid #065f46',
                 ...BENGALI_TEXT_STYLE,
+                lineHeight: 1.25,
+                height: 'auto',
+                boxSizing: 'border-box',
               }}
             >
               {genderText}
@@ -1217,14 +1247,18 @@ export function VoterSlipCard({
           }}
         >
           <div
+            className="cand-post-pill"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               borderRadius: '9999px',
-              padding: '3px 12px',
+              padding: '3px 14px 7px 14px',
               background: 'linear-gradient(180deg, #065f46 0%, #064e3b 100%)',
               border: '1px solid #fde047',
+              lineHeight: 1.25,
+              height: 'auto',
+              boxSizing: 'border-box',
             }}
           >
             <span
@@ -1233,6 +1267,7 @@ export function VoterSlipCard({
                 fontWeight: 800,
                 color: '#fde047',
                 ...BENGALI_TEXT_STYLE,
+                lineHeight: 1.25,
               }}
             >
               {postTitle}
@@ -1273,7 +1308,7 @@ export function VoterSlipCard({
               {/* Left 3D Ribbon Fold */}
               <svg
                 width="14"
-                height="20"
+                height="22"
                 viewBox="0 0 14 20"
                 aria-hidden="true"
                 style={{ marginRight: '-3px', flexShrink: 0 }}
@@ -1284,17 +1319,21 @@ export function VoterSlipCard({
 
               {/* Main Raised Red Ribbon Banner */}
               <div
+                className="red-ribbon"
                 style={{
                   position: 'relative',
                   zIndex: 2,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '3px 14px',
+                  padding: '3px 14px 7px 14px',
                   borderRadius: '4px',
                   background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%)',
                   border: '1px solid #fecaca',
                   boxShadow: '0 2px 5px rgba(185, 28, 28, 0.35)',
+                  lineHeight: 1.25,
+                  height: 'auto',
+                  boxSizing: 'border-box',
                 }}
               >
                 <span
@@ -1303,6 +1342,7 @@ export function VoterSlipCard({
                     fontWeight: 800,
                     color: '#ffffff',
                     ...BENGALI_TEXT_STYLE,
+                    lineHeight: 1.25,
                   }}
                 >
                   {redRibbonText}
@@ -1312,7 +1352,7 @@ export function VoterSlipCard({
               {/* Right 3D Ribbon Fold */}
               <svg
                 width="14"
-                height="20"
+                height="22"
                 viewBox="0 0 14 20"
                 aria-hidden="true"
                 style={{ marginLeft: '-3px', flexShrink: 0 }}
@@ -1458,14 +1498,18 @@ export function VoterSlipCard({
 
             {bottomBadgeText && (
               <div
+                className="bottom-slogan-pill"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '2px 8px',
+                  padding: '2px 10px 6px 10px',
                   borderRadius: '9999px',
                   backgroundColor: '#065f46',
                   border: '1px solid #fde047',
+                  lineHeight: 1.25,
+                  height: 'auto',
+                  boxSizing: 'border-box',
                 }}
               >
                 <span
@@ -1475,6 +1519,7 @@ export function VoterSlipCard({
                     color: '#fde047',
                     whiteSpace: 'nowrap',
                     ...BENGALI_TEXT_STYLE,
+                    lineHeight: 1.25,
                   }}
                 >
                   {bottomBadgeText}
@@ -1578,7 +1623,7 @@ export function VoterSlipCard({
           <div
             style={{
               position: 'relative',
-              padding: '7px 10px 5px 10px',
+              padding: '5px 8px 2px 8px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1610,6 +1655,7 @@ export function VoterSlipCard({
             </svg>
 
             <div
+              className="vote-appeal-footer"
               style={{
                 position: 'relative',
                 zIndex: 1,
@@ -1617,11 +1663,14 @@ export function VoterSlipCard({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '5px',
-                paddingTop: '3px',
+                padding: '3px 14px 7px 14px',
                 fontSize: '7.5pt',
                 fontWeight: 800,
                 color: '#fde047',
                 ...BENGALI_TEXT_STYLE,
+                lineHeight: 1.25,
+                height: 'auto',
+                boxSizing: 'border-box',
               }}
             >
               <span aria-hidden="true">★</span>
@@ -1636,7 +1685,7 @@ export function VoterSlipCard({
                 textAlign: 'center',
                 fontSize: '6pt',
                 fontWeight: 600,
-                padding: '2px 6px 3px 6px',
+                padding: '2px 6px 5px 6px',
                 backgroundColor: '#ffffff',
                 color: '#0f172a',
                 borderTop: '1px solid rgba(6, 95, 70, 0.28)',
