@@ -45,9 +45,9 @@ export function VoterSlipCard({
   const postTitle = config.postName.trim() || 'চেয়ারম্যান পদপ্রার্থী';
   const rawCandidate = config.candidateName.trim();
   const candidateTitle = rawCandidate
-    ? rawCandidate.endsWith('এর')
+    ? rawCandidate.endsWith('কে')
       ? rawCandidate
-      : `${rawCandidate} এর`
+      : `${rawCandidate} কে`
     : 'প্রার্থীর নাম';
 
   const cleanSymbolName = sanitizeSymbolName(config.symbolName);
