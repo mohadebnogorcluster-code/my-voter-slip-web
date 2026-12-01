@@ -10,6 +10,7 @@ import {
   type Database,
 } from 'firebase/database';
 import type {
+  AccessScopeLevel,
   PollingCenter,
   SeatPlanRecord,
   SlipPrintConfig,
@@ -275,6 +276,22 @@ function normalizeUserStatus(rawStatus: unknown): UserRequestStatus {
   return 'pending';
 }
 
+function normalizeAccessScope(raw: unknown): AccessScopeLevel | undefined {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (
+    s === 'center' ||
+    s === 'ward' ||
+    s === 'union' ||
+    s === 'upazila' ||
+    s === 'district' ||
+    s === 'division' ||
+    s === 'all'
+  ) {
+    return s;
+  }
+  return undefined;
+}
+
 export function normalizeUserRequestRecord(
   key: string,
   val: unknown,
@@ -297,6 +314,7 @@ export function normalizeUserRequestRecord(
     ward: String(u.ward ?? '').trim(),
     centerId: u.centerId ? String(u.centerId).trim() : undefined,
     centerName: centerNameRaw || undefined,
+    accessScope: normalizeAccessScope(u.accessScope),
     paymentNote: String(
       u.paymentNote ?? u.trxId ?? u.transactionId ?? u.note ?? ''
     ).trim(),
@@ -343,6 +361,25 @@ export function mergeUserRecordPair(
     older = primary;
   }
 
+  const resolvedScope = newer.accessScope ?? older.accessScope;
+  const isBroaderThanCenter =
+    resolvedScope && resolvedScope !== 'center';
+  const isBroaderThanWard =
+    resolvedScope === 'union' ||
+    resolvedScope === 'upazila' ||
+    resolvedScope === 'district' ||
+    resolvedScope === 'division' ||
+    resolvedScope === 'all';
+  const isBroaderThanUnion =
+    resolvedScope === 'upazila' ||
+    resolvedScope === 'district' ||
+    resolvedScope === 'division' ||
+    resolvedScope === 'all';
+  const isBroaderThanUpazila =
+    resolvedScope === 'district' ||
+    resolvedScope === 'division' ||
+    resolvedScope === 'all';
+
   return {
     ...older,
     ...newer,
@@ -351,13 +388,14 @@ export function mergeUserRecordPair(
     name: newer.name || older.name,
     phone: newer.phone || older.phone,
     email: newer.email || older.email,
+    accessScope: resolvedScope,
     division: newer.division || older.division,
     district: newer.district || older.district,
-    upazila: newer.upazila || older.upazila,
-    union: newer.union || older.union,
-    ward: newer.ward || older.ward,
-    centerId: newer.centerId || older.centerId,
-    centerName: newer.centerName || older.centerName,
+    upazila: isBroaderThanUpazila ? newer.upazila : newer.upazila || older.upazila,
+    union: isBroaderThanUnion ? newer.union : newer.union || older.union,
+    ward: isBroaderThanWard ? newer.ward : newer.ward || older.ward,
+    centerId: isBroaderThanCenter ? newer.centerId : newer.centerId || older.centerId,
+    centerName: isBroaderThanCenter ? newer.centerName : newer.centerName || older.centerName,
     paymentNote: newer.paymentNote || older.paymentNote,
     deviceId: newer.deviceId || older.deviceId,
     role: newer.role || older.role,
@@ -514,6 +552,7 @@ export async function syncAccountAcrossNodes(
   };
 
   if (account.centerId) payload.centerId = account.centerId;
+  if (account.accessScope) payload.accessScope = account.accessScope;
   if (account.role) payload.role = account.role;
   if (account.createdAt) payload.createdAt = account.createdAt;
   if (account.electionNameYear) payload.electionNameYear = account.electionNameYear;
@@ -551,6 +590,167 @@ export async function syncAccountAcrossNodes(
   }
 
   await Promise.all(ops);
+}
+
+function normalizeBnGeo(s?: string | null): string {
+  return (s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function resolveUserAccessScope(
+  userRequest: UserRequest | null,
+  isAdmin = false
+): AccessScopeLevel {
+  if (isAdmin) return 'all';
+  if (!userRequest) return 'center';
+  if (userRequest.role === 'admin') return 'all';
+  if (userRequest.accessScope) return userRequest.accessScope;
+
+  if (userRequest.centerId?.trim() || userRequest.centerName?.trim()) return 'center';
+  if (userRequest.ward?.trim()) return 'ward';
+  if (userRequest.union?.trim()) return 'union';
+  if (userRequest.upazila?.trim()) return 'upazila';
+  if (userRequest.district?.trim()) return 'district';
+  if (userRequest.division?.trim()) return 'division';
+  return 'center';
+}
+
+export function getAccessScopeDescriptionBn(
+  userRequest: UserRequest | null,
+  isAdmin = false
+): string {
+  if (isAdmin || userRequest?.role === 'admin') return 'সকল কেন্দ্র (অ্যাডমিন)';
+  if (!userRequest) return 'অনুমোদিত নয়';
+  const scope = resolveUserAccessScope(userRequest, false);
+  switch (scope) {
+    case 'all':
+      return 'সকল কেন্দ্র';
+    case 'division':
+      return `বিভাগ ভিত্তিক: ${userRequest.division || '—'}`;
+    case 'district':
+      return `জেলা ভিত্তিক: ${userRequest.district || '—'}`;
+    case 'upazila':
+      return `উপজেলা ভিত্তিক: ${userRequest.upazila || '—'}`;
+    case 'union':
+      return `ইউনিয়ন ভিত্তিক: ${userRequest.union || '—'}`;
+    case 'ward':
+      return `ওয়ার্ড ভিত্তিক: ${userRequest.union ? `${userRequest.union}, ` : ''}ওয়ার্ড ${
+        userRequest.ward || '—'
+      }`;
+    case 'center':
+    default:
+      return `নির্দিষ্ট কেন্দ্র: ${userRequest.centerName || userRequest.centerId || '—'}`;
+  }
+}
+
+export function filterCentersByUserScope(
+  centers: PollingCenter[],
+  userRequest: UserRequest | null,
+  isAdmin = false
+): PollingCenter[] {
+  if (isAdmin) return centers;
+  if (!userRequest) return [];
+
+  const scope = resolveUserAccessScope(userRequest, false);
+  if (scope === 'all') return centers;
+
+  const reqDiv = normalizeBnGeo(userRequest.division);
+  const reqDist = normalizeBnGeo(userRequest.district);
+  const reqUpz = normalizeBnGeo(userRequest.upazila);
+  const reqUnion = normalizeBnGeo(userRequest.union);
+  const reqWard = normalizeBnGeo(userRequest.ward);
+  const reqCenterName = normalizeBnGeo(userRequest.centerName);
+  const reqCenterId = (userRequest.centerId ?? '').trim();
+
+  if (scope === 'center') {
+    if (reqCenterId) {
+      const byId = centers.filter((c) => c.id === reqCenterId);
+      if (byId.length > 0) return byId;
+    }
+    if (!reqCenterName) return [];
+
+    const nameMatches = centers.filter(
+      (c) => normalizeBnGeo(c.centerName || c.votingCenter) === reqCenterName
+    );
+    if (nameMatches.length === 0) return [];
+    if (nameMatches.length === 1) return nameMatches;
+
+    const scoped = nameMatches.filter(
+      (c) =>
+        (!reqDiv || normalizeBnGeo(c.division) === reqDiv) &&
+        (!reqDist || normalizeBnGeo(c.district) === reqDist) &&
+        (!reqUpz || normalizeBnGeo(c.upazila) === reqUpz) &&
+        (!reqUnion || normalizeBnGeo(c.union) === reqUnion)
+    );
+    if (scoped.length === 1) return scoped;
+    if (scoped.length > 1 && reqWard) {
+      const wardExact = scoped.filter((c) => normalizeBnGeo(c.ward) === reqWard);
+      if (wardExact.length > 0) return [wardExact[0]];
+    }
+    return scoped.length > 0 ? [scoped[0]] : [nameMatches[0]];
+  }
+
+  if (scope === 'ward') {
+    if (!reqWard) return [];
+    return centers.filter(
+      (c) =>
+        (!reqDiv || normalizeBnGeo(c.division) === reqDiv) &&
+        (!reqDist || normalizeBnGeo(c.district) === reqDist) &&
+        (!reqUpz || normalizeBnGeo(c.upazila) === reqUpz) &&
+        (!reqUnion || normalizeBnGeo(c.union) === reqUnion) &&
+        normalizeBnGeo(c.ward) === reqWard
+    );
+  }
+
+  if (scope === 'union') {
+    if (!reqUnion) return [];
+    return centers.filter(
+      (c) =>
+        (!reqDiv || normalizeBnGeo(c.division) === reqDiv) &&
+        (!reqDist || normalizeBnGeo(c.district) === reqDist) &&
+        (!reqUpz || normalizeBnGeo(c.upazila) === reqUpz) &&
+        normalizeBnGeo(c.union) === reqUnion
+    );
+  }
+
+  if (scope === 'upazila') {
+    if (!reqUpz) return [];
+    return centers.filter(
+      (c) =>
+        (!reqDiv || normalizeBnGeo(c.division) === reqDiv) &&
+        (!reqDist || normalizeBnGeo(c.district) === reqDist) &&
+        normalizeBnGeo(c.upazila) === reqUpz
+    );
+  }
+
+  if (scope === 'district') {
+    if (!reqDist) return [];
+    return centers.filter(
+      (c) =>
+        (!reqDiv || normalizeBnGeo(c.division) === reqDiv) &&
+        normalizeBnGeo(c.district) === reqDist
+    );
+  }
+
+  if (scope === 'division') {
+    if (!reqDiv) return [];
+    return centers.filter((c) => normalizeBnGeo(c.division) === reqDiv);
+  }
+
+  return [];
+}
+
+export function filterVotersByUserScope(
+  voters: VoterRecord[],
+  allowedCenters: PollingCenter[],
+  userRequest: UserRequest | null,
+  isAdmin = false
+): VoterRecord[] {
+  if (isAdmin || resolveUserAccessScope(userRequest, isAdmin) === 'all') {
+    return voters;
+  }
+  const allowedIds = new Set(allowedCenters.map((c) => c.id));
+  if (allowedIds.size === 0) return [];
+  return voters.filter((v) => allowedIds.has(v.centerId));
 }
 
 export function extractSettingsFromRtdb(

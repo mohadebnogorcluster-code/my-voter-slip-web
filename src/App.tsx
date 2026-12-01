@@ -22,6 +22,8 @@ import {
   buildCentersList,
   encodeEmailKey,
   extractSettingsFromRtdb,
+  filterCentersByUserScope,
+  filterVotersByUserScope,
   findExistingAccountByEmail,
   mergeUserRecordPair,
   normalizeUserRequestRecord,
@@ -348,6 +350,22 @@ function PortalShell() {
     };
   }, [user?.uid, hasWorkspaceAccess]);
 
+  const scopedCenters = useMemo(
+    () => filterCentersByUserScope(centersList, userRequest, isAdmin),
+    [centersList, userRequest, isAdmin]
+  );
+
+  const scopedVoters = useMemo(
+    () => filterVotersByUserScope(allVoters, scopedCenters, userRequest, isAdmin),
+    [allVoters, scopedCenters, userRequest, isAdmin]
+  );
+
+  const scopedSeatPlans = useMemo(() => {
+    if (isAdmin) return seatPlans;
+    const allowedIds = new Set(scopedCenters.map((c) => c.id));
+    return seatPlans.filter((p) => allowedIds.has(p.centerId));
+  }, [seatPlans, scopedCenters, isAdmin]);
+
   const queuedIds = useMemo(() => new Set(printQueue.map((v) => v.id)), [printQueue]);
 
   const handleToggleQueue = (voter: VoterRecord) => {
@@ -556,8 +574,9 @@ function PortalShell() {
           <>
             <VoterSearchWorkspace
               userRequest={userRequest}
-              allVoters={allVoters}
-              centersList={centersList}
+              isAdmin={isAdmin}
+              allVoters={scopedVoters}
+              centersList={scopedCenters}
               queuedIds={queuedIds}
               onToggleQueue={handleToggleQueue}
               onAddManyToQueue={handleAddManyToQueue}
@@ -565,15 +584,15 @@ function PortalShell() {
               onShareSingle={setShareVoter}
               onOpenPrintStudio={() => setActiveView('print')}
               refreshKey={voterRefreshKey}
-              onCentersLoaded={setCentersList}
+              onCentersLoaded={isAdmin ? setCentersList : undefined}
               onVotersUpdated={handleSyncVotersIntoQueue}
               onOpenSeatPlanModal={handleOpenSeatPlanModal}
               canManageSeatPlan={true}
             />
             <SeatPlanManager
-              centers={centersList}
-              allVoters={allVoters}
-              seatPlans={seatPlans}
+              centers={scopedCenters}
+              allVoters={scopedVoters}
+              seatPlans={scopedSeatPlans}
               currentUserId={user.uid}
               defaultCenterId={seatPlanDefaultCenterId}
               isModalOpen={seatPlanModalOpen}
@@ -601,9 +620,9 @@ function PortalShell() {
 
         {activeView === 'seat-plan' && (
           <SeatPlanManager
-            centers={centersList}
-            allVoters={allVoters}
-            seatPlans={seatPlans}
+            centers={scopedCenters}
+            allVoters={scopedVoters}
+            seatPlans={scopedSeatPlans}
             currentUserId={user.uid}
             defaultCenterId={seatPlanDefaultCenterId}
             isModalOpen={seatPlanModalOpen}

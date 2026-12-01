@@ -7,7 +7,7 @@ import {
   getDivisionNames,
   getUpazilasByDistrict,
 } from '../data/bangladeshGeo';
-import type { PollingCenter } from '../types/schema';
+import type { AccessScopeLevel, PollingCenter } from '../types/schema';
 import {
   buildCentersList,
   parseRtdbVotersSnapshot,
@@ -31,6 +31,7 @@ interface BdLocationSelectorProps {
   requireCenterName?: boolean;
   showAreaCode?: boolean;
   compact?: boolean;
+  scopeLevel?: AccessScopeLevel;
   /**
    * When true, queries Firebase `centers_list` (or uses `preloadedCenters`)
    * for the selected Division -> District -> Upazila and turns Union, Ward,
@@ -247,6 +248,7 @@ export function BdLocationSelector({
   requireCenterName = true,
   showAreaCode = false,
   compact = false,
+  scopeLevel = 'center',
   enableDynamicCenterSuggestions = false,
   preloadedCenters,
 }: BdLocationSelectorProps) {
@@ -412,6 +414,12 @@ export function BdLocationSelector({
 
   const labelClass = 'block text-xs font-medium text-slate-700 mb-1.5';
 
+  const allowDistrict = scopeLevel !== 'division';
+  const allowUpazila = allowDistrict && scopeLevel !== 'district';
+  const allowUnion = allowUpazila && scopeLevel !== 'upazila';
+  const allowWard = allowUnion && scopeLevel !== 'union';
+  const allowCenter = allowWard && scopeLevel !== 'ward';
+
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -443,11 +451,13 @@ export function BdLocationSelector({
         </div>
 
         <div>
-          <label className={labelClass}>জেলা *</label>
+          <label className={labelClass}>
+            জেলা {allowDistrict ? '*' : '(সকল)'}
+          </label>
           <select
-            required
-            disabled={!value.division}
-            value={value.district}
+            required={allowDistrict}
+            disabled={!allowDistrict || !value.division}
+            value={allowDistrict ? value.district : ''}
             onChange={(e) =>
               onChange({
                 ...value,
@@ -461,7 +471,11 @@ export function BdLocationSelector({
             className={`${inputClass} disabled:bg-slate-50 disabled:text-slate-400`}
           >
             <option value="">
-              {value.division ? 'জেলা নির্বাচন করুন' : 'আগে বিভাগ নির্বাচন করুন'}
+              {!allowDistrict
+                ? 'সকল জেলা (বিভাগ ভিত্তিক)'
+                : value.division
+                ? 'জেলা নির্বাচন করুন'
+                : 'আগে বিভাগ নির্বাচন করুন'}
             </option>
             {districtOptions.map((dist) => (
               <option key={dist} value={dist}>
@@ -472,11 +486,13 @@ export function BdLocationSelector({
         </div>
 
         <div>
-          <label className={labelClass}>উপজেলা / থানা *</label>
+          <label className={labelClass}>
+            উপজেলা / থানা {allowUpazila ? '*' : '(সকল)'}
+          </label>
           <select
-            required
-            disabled={!value.district}
-            value={value.upazila}
+            required={allowUpazila}
+            disabled={!allowUpazila || !value.district}
+            value={allowUpazila ? value.upazila : ''}
             onChange={(e) =>
               onChange({
                 ...value,
@@ -489,7 +505,11 @@ export function BdLocationSelector({
             className={`${inputClass} disabled:bg-slate-50 disabled:text-slate-400`}
           >
             <option value="">
-              {value.district ? 'উপজেলা নির্বাচন করুন' : 'আগে জেলা নির্বাচন করুন'}
+              {!allowUpazila
+                ? 'সকল উপজেলা (জেলা ভিত্তিক)'
+                : value.district
+                ? 'উপজেলা নির্বাচন করুন'
+                : 'আগে জেলা নির্বাচন করুন'}
             </option>
             {upazilaOptions.map((upz) => (
               <option key={upz} value={upz}>
@@ -502,14 +522,16 @@ export function BdLocationSelector({
         {enableDynamicCenterSuggestions ? (
           <>
             <HybridSuggestionInput
-              label="ইউনিয়ন / পৌরসভা *"
-              required={true}
-              disabled={!value.upazila}
-              value={value.union}
+              label={`ইউনিয়ন / পৌরসভা ${allowUnion ? '*' : '(সকল)'}`}
+              required={allowUnion}
+              disabled={!allowUnion || !value.upazila}
+              value={allowUnion ? value.union : ''}
               loading={loadingCenters}
               suggestions={unionSuggestions}
               placeholder={
-                unionSuggestions.length > 0
+                !allowUnion
+                  ? 'সকল ইউনিয়ন অনুমোদিত'
+                  : unionSuggestions.length > 0
                   ? 'তালিকা থেকে খুঁজুন বা নিজে লিখুন'
                   : 'ইউনিয়ন বা পৌরসভার নাম লিখুন'
               }
@@ -559,14 +581,16 @@ export function BdLocationSelector({
             />
 
             <HybridSuggestionInput
-              label="ওয়ার্ড নম্বর *"
-              required={true}
-              disabled={!value.upazila}
-              value={value.ward}
+              label={`ওয়ার্ড নম্বর ${allowWard ? '*' : '(সকল)'}`}
+              required={allowWard}
+              disabled={!allowWard || !value.upazila}
+              value={allowWard ? value.ward : ''}
               loading={loadingCenters}
               suggestions={wardSuggestions}
               placeholder={
-                wardSuggestions.length > 0
+                !allowWard
+                  ? 'সকল ওয়ার্ড অনুমোদিত'
+                  : wardSuggestions.length > 0
                   ? 'ওয়ার্ড বাছুন বা লিখুন (যেমন: ০৪)'
                   : 'যেমন: ০৪'
               }
@@ -608,14 +632,16 @@ export function BdLocationSelector({
             />
 
             <HybridSuggestionInput
-              label={`ভোট কেন্দ্র ${requireCenterName ? '*' : '(ঐচ্ছিক)'}`}
-              required={requireCenterName}
-              disabled={!value.upazila}
-              value={value.centerName}
+              label={`ভোট কেন্দ্র ${allowCenter ? (requireCenterName ? '*' : '(ঐচ্ছিক)') : '(সকল)'}`}
+              required={allowCenter && requireCenterName}
+              disabled={!allowCenter || !value.upazila}
+              value={allowCenter ? value.centerName : ''}
               loading={loadingCenters}
               suggestions={centerSuggestions}
               placeholder={
-                centerSuggestions.length > 0
+                !allowCenter
+                  ? 'সকল কেন্দ্র অনুমোদিত'
+                  : centerSuggestions.length > 0
                   ? 'ভোট কেন্দ্র বাছুন বা নিজে লিখুন'
                   : 'ভোট কেন্দ্রের নাম লিখুন'
               }

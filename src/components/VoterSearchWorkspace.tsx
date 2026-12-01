@@ -25,9 +25,13 @@ import {
 } from '../utils/slipHelpers';
 import {
   buildCentersList,
+  filterCentersByUserScope,
+  filterVotersByUserScope,
+  getAccessScopeDescriptionBn,
   parseRtdbVotersSnapshot,
   readCachedCenters,
   readCachedVoters,
+  resolveUserAccessScope,
   writeCachedCenters,
   writeCachedVoters,
 } from '../utils/rtdbHelpers';
@@ -35,6 +39,7 @@ import { normalizeGeoText } from './BdLocationSelector';
 
 interface VoterSearchWorkspaceProps {
   userRequest: UserRequest | null;
+  isAdmin?: boolean;
   allVoters?: VoterRecord[];
   centersList?: PollingCenter[];
   queuedIds: Set<string>;
@@ -64,6 +69,7 @@ function getCenterTitle(item: { centerName?: string; votingCenter?: string }): s
 
 export function VoterSearchWorkspace({
   userRequest,
+  isAdmin = false,
   allVoters: externalVoters,
   centersList: externalCenters,
   queuedIds,
@@ -113,12 +119,29 @@ export function VoterSearchWorkspace({
 
   const autoAppliedKeyRef = useRef<string>('');
 
-  const allVotersSource = externalVoters ?? localVoters;
   const centers = useMemo(() => {
-    if (externalCenters && externalCenters.length > 0) return externalCenters;
-    if (externalVoters) return buildCentersList(externalVoters);
-    return localCenters;
-  }, [externalCenters, externalVoters, localCenters]);
+    const rawCenters =
+      externalCenters !== undefined
+        ? externalCenters
+        : externalVoters
+        ? buildCentersList(externalVoters)
+        : localCenters;
+    return filterCentersByUserScope(rawCenters, userRequest, isAdmin);
+  }, [externalCenters, externalVoters, localCenters, userRequest, isAdmin]);
+
+  const allVotersSource = useMemo(() => {
+    const rawVoters = externalVoters ?? localVoters;
+    return filterVotersByUserScope(rawVoters, centers, userRequest, isAdmin);
+  }, [externalVoters, localVoters, centers, userRequest, isAdmin]);
+
+  const userScopeLevel = useMemo(
+    () => resolveUserAccessScope(userRequest, isAdmin),
+    [userRequest, isAdmin]
+  );
+  const accessScopeLabel = useMemo(
+    () => getAccessScopeDescriptionBn(userRequest, isAdmin),
+    [userRequest, isAdmin]
+  );
 
   // Fallback single RTDB fetch when used standalone without external App state props
   useEffect(() => {
@@ -170,14 +193,23 @@ export function VoterSearchWorkspace({
     };
   }, [hasExternalData, refreshKey]);
 
-  // Auto-select assigned center once centers load (matching centerId first, then normalized centerName)
+  // Clear selectedCenterId if user's scope changes and old center is no longer allowed
   useEffect(() => {
-    if (centers.length === 0 || selectedCenterId) return;
+    if (selectedCenterId && !centers.some((c) => c.id === selectedCenterId)) {
+      setSelectedCenterId('');
+      autoAppliedKeyRef.current = '';
+    }
+  }, [centers, selectedCenterId]);
 
-    const assignmentKey = `${userRequest?.userId || ''}|${userRequest?.centerId || ''}|${
-      userRequest?.centerName || ''
-    }`;
-    if (autoAppliedKeyRef.current === assignmentKey && division) return;
+  // Auto-select assigned center or shared scope area once centers load
+  useEffect(() => {
+    if (centers.length === 0) return;
+
+    const assignmentKey = `${userRequest?.userId || ''}|${userScopeLevel}|${
+      userRequest?.centerId || ''
+    }|${userRequest?.centerName || ''}|${userRequest?.union || ''}|${
+      userRequest?.upazila || ''
+    }|${userRequest?.district || ''}`;
 
     const applyCenterSelection = (matched: PollingCenter) => {
       autoAppliedKeyRef.current = assignmentKey;
@@ -189,92 +221,53 @@ export function VoterSearchWorkspace({
       setSelectedCenterId(matched.id);
     };
 
-    // 1. Direct match by assigned userRequest.centerId
-    if (userRequest?.centerId) {
-      const matchedById = centers.find((c) => c.id === userRequest.centerId);
-      if (matchedById) {
-        applyCenterSelection(matchedById);
-        return;
+    // If user only has access to 1 center, always lock/select it automatically
+    if (!isAdmin && centers.length === 1) {
+      if (selectedCenterId !== centers[0].id || autoAppliedKeyRef.current !== assignmentKey) {
+        applyCenterSelection(centers[0]);
       }
+      return;
     }
 
-    // 2. Match by normalized centerName (with area preference, falling back to unique name match)
-    const reqCenter = normalizeGeoText(userRequest?.centerName || '');
-    const reqDiv = normalizeGeoText(userRequest?.division || '');
-    const reqDist = normalizeGeoText(userRequest?.district || '');
-    const reqUpz = normalizeGeoText(userRequest?.upazila || '');
-    const reqUnion = normalizeGeoText(userRequest?.union || '');
-    const reqWard = normalizeGeoText(userRequest?.ward || '');
+    if (autoAppliedKeyRef.current === assignmentKey && (selectedCenterId || division)) {
+      return;
+    }
 
-    if (reqCenter) {
-      const nameMatches = centers.filter(
-        (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
-      );
-      if (nameMatches.length === 1) {
-        applyCenterSelection(nameMatches[0]);
-        return;
+    if (userScopeLevel === 'center') {
+      if (userRequest?.centerId) {
+        const matchedById = centers.find((c) => c.id === userRequest.centerId);
+        if (matchedById) {
+          applyCenterSelection(matchedById);
+          return;
+        }
       }
-      if (nameMatches.length > 1) {
-        const scoped = nameMatches.filter(
-          (c) =>
-            (!reqDiv || normalizeGeoText(c.division || '') === reqDiv) &&
-            (!reqDist || normalizeGeoText(c.district || '') === reqDist) &&
-            (!reqUpz || normalizeGeoText(c.upazila || '') === reqUpz) &&
-            (!reqUnion || normalizeGeoText(c.union || '') === reqUnion)
+      const reqCenter = normalizeGeoText(userRequest?.centerName || '');
+      if (reqCenter) {
+        const matchedByName = centers.find(
+          (c) => normalizeGeoText(getCenterTitle(c)) === reqCenter
         );
-        const picked =
-          (scoped.length === 1
-            ? scoped[0]
-            : scoped.find((c) => normalizeGeoText(c.ward || '') === reqWard) || scoped[0]) ||
-          nameMatches[0];
-        if (picked) {
-          applyCenterSelection(picked);
+        if (matchedByName) {
+          applyCenterSelection(matchedByName);
           return;
         }
       }
     }
 
-    // 3. Fallback area cascade if centerId/centerName did not directly resolve
-    if (userRequest?.division && !division) {
-      autoAppliedKeyRef.current = assignmentKey;
-      const divCenters = centers.filter((c) => normalizeGeoText(c.division || '') === reqDiv);
-      if (divCenters.length > 0) {
-        setDivision(divCenters[0].division || '');
-        const distCenters = divCenters.filter(
-          (c) => normalizeGeoText(c.district || '') === reqDist
-        );
-        if (distCenters.length > 0) {
-          setDistrict(distCenters[0].district || '');
-          const upzCenters = distCenters.filter(
-            (c) => normalizeGeoText(c.upazila || '') === reqUpz
-          );
-          if (upzCenters.length > 0) {
-            setUpazila(upzCenters[0].upazila || '');
-            const unionCenters = reqUnion
-              ? upzCenters.filter((c) => normalizeGeoText(c.union || '') === reqUnion)
-              : upzCenters;
-            if (reqUnion && unionCenters.length > 0) {
-              setUnion(unionCenters[0].union || '');
-            }
-            const wardCenters = reqWard
-              ? unionCenters.filter((c) => normalizeGeoText(c.ward || '') === reqWard)
-              : unionCenters;
-            if (reqWard && wardCenters.length > 0) {
-              setWard(wardCenters[0].ward || '');
-            }
-            if (wardCenters.length === 1) {
-              applyCenterSelection(wardCenters[0]);
-            } else if (unionCenters.length === 1) {
-              applyCenterSelection(unionCenters[0]);
-            }
-          }
-        }
-      }
-    } else if (!userRequest && centers.length === 1 && !division) {
-      autoAppliedKeyRef.current = assignmentKey;
-      applyCenterSelection(centers[0]);
-    }
-  }, [centers, userRequest, division, selectedCenterId]);
+    // For multi-center scopes (ward / union / upazila / district / division),
+    // pre-fill any common area values across allowed centers
+    autoAppliedKeyRef.current = assignmentKey;
+    const uniqueDivs = Array.from(new Set(centers.map((c) => c.division).filter(Boolean)));
+    const uniqueDists = Array.from(new Set(centers.map((c) => c.district).filter(Boolean)));
+    const uniqueUpzs = Array.from(new Set(centers.map((c) => c.upazila).filter(Boolean)));
+    const uniqueUnions = Array.from(new Set(centers.map((c) => c.union).filter(Boolean)));
+    const uniqueWards = Array.from(new Set(centers.map((c) => c.ward).filter(Boolean)));
+
+    if (uniqueDivs.length === 1) setDivision(uniqueDivs[0]);
+    if (uniqueDists.length === 1) setDistrict(uniqueDists[0]);
+    if (uniqueUpzs.length === 1) setUpazila(uniqueUpzs[0]);
+    if (uniqueUnions.length === 1) setUnion(uniqueUnions[0]);
+    if (uniqueWards.length === 1) setWard(uniqueWards[0]);
+  }, [centers, userRequest, userScopeLevel, isAdmin, division, selectedCenterId]);
 
   // Cascading filter options
   const divisions = useMemo(
@@ -417,14 +410,28 @@ export function VoterSearchWorkspace({
   };
 
   const resetAreaFilters = () => {
-    setDivision('');
-    setDistrict('');
-    setUpazila('');
-    setUnion('');
-    setWard('');
-    setSelectedCenterId('');
     setIsGlobalMode(false);
     setSubmittedGlobalNo('');
+    if (!isAdmin && centers.length === 1) {
+      const only = centers[0];
+      setDivision(only.division || '');
+      setDistrict(only.district || '');
+      setUpazila(only.upazila || '');
+      setUnion(only.union || '');
+      setWard(only.ward || '');
+      setSelectedCenterId(only.id);
+      return;
+    }
+    const uniqueDivs = Array.from(new Set(centers.map((c) => c.division).filter(Boolean)));
+    const uniqueDists = Array.from(new Set(centers.map((c) => c.district).filter(Boolean)));
+    const uniqueUpzs = Array.from(new Set(centers.map((c) => c.upazila).filter(Boolean)));
+    const uniqueUnions = Array.from(new Set(centers.map((c) => c.union).filter(Boolean)));
+    setDivision(uniqueDivs.length === 1 ? uniqueDivs[0] : '');
+    setDistrict(uniqueDists.length === 1 ? uniqueDists[0] : '');
+    setUpazila(uniqueUpzs.length === 1 ? uniqueUpzs[0] : '');
+    setUnion(uniqueUnions.length === 1 ? uniqueUnions[0] : '');
+    setWard('');
+    setSelectedCenterId('');
   };
 
   // Client-side instant filtering across Bangla & English text
@@ -490,11 +497,22 @@ export function VoterSearchWorkspace({
       {/* Area & Polling Center Selector */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
-            <h1 className="text-base font-semibold text-slate-900">
-              ভোটকেন্দ্র ডিরেক্টরি ও এলাকা নির্বাচন
-            </h1>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+              <h1 className="text-base font-semibold text-slate-900">
+                ভোটকেন্দ্র ডিরেক্টরি ও এলাকা নির্বাচন
+              </h1>
+            </div>
+            {!isAdmin && (
+              <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 inline-flex items-center gap-1.5">
+                <span>অনুমোদিত প্রবেশাধিকার:</span>
+                <span className="font-semibold">{accessScopeLabel}</span>
+                <span className="text-emerald-700">
+                  ({formatBnNumber(centers.length)}টি কেন্দ্র)
+                </span>
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">

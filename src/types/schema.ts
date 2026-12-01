@@ -7,6 +7,15 @@ export type DatabaseDateValue =
 
 export type UserRequestStatus = 'pending' | 'approved' | 'blocked';
 
+export type AccessScopeLevel =
+  | 'center'
+  | 'ward'
+  | 'union'
+  | 'upazila'
+  | 'district'
+  | 'division'
+  | 'all';
+
 export interface AdminUser {
   uid: string;
   email: string;
@@ -90,6 +99,7 @@ export interface UserRequest {
   ward: string;
   centerId?: string;
   centerName?: string;
+  accessScope?: AccessScopeLevel;
   paymentNote: string;
   deviceId: string;
   email?: string;

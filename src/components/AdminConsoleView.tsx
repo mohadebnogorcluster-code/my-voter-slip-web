@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { auth, handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type {
+  AccessScopeLevel,
   PollingCenter,
   SeatPlanRecord,
   SlipPrintConfig,
@@ -37,11 +38,14 @@ import {
 import {
   buildCentersList,
   encodeEmailKey,
+  filterCentersByUserScope,
+  getAccessScopeDescriptionBn,
   mergeUserRequestCollections,
   normalizeEmail,
   parseRtdbVotersSnapshot,
   readCachedCenters,
   readCachedUsers,
+  resolveUserAccessScope,
   writeCachedCenters,
   writeCachedUsers,
 } from '../utils/rtdbHelpers';
@@ -94,6 +98,43 @@ const REQUEST_STATUS_FILTERS: { id: 'all' | UserRequestStatus; label: string }[]
   { id: 'pending', label: 'অপেক্ষমাণ' },
   { id: 'approved', label: 'অনুমোদিত' },
   { id: 'blocked', label: 'স্থগিত' },
+];
+
+const ACCESS_SCOPE_OPTIONS: {
+  id: AccessScopeLevel;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    id: 'center',
+    label: 'নির্দিষ্ট কেন্দ্র',
+    hint: 'ইউজার কেবল অনুমোদিত ১টি ভোটকেন্দ্রের ভোটার তালিকা ও আসন বিন্যাস দেখতে পাবে।',
+  },
+  {
+    id: 'ward',
+    label: 'ওয়ার্ড ভিত্তিক',
+    hint: 'নির্বাচিত ওয়ার্ডের অধীনে থাকা সকল ভোটকেন্দ্রে প্রবেশাধিকার পাবে।',
+  },
+  {
+    id: 'union',
+    label: 'ইউনিয়ন / পৌরসভা',
+    hint: 'নির্বাচিত ইউনিয়ন বা পৌরসভার সকল ভোটকেন্দ্রে প্রবেশাধিকার পাবে।',
+  },
+  {
+    id: 'upazila',
+    label: 'উপজেলা / থানা',
+    hint: 'নির্বাচিত উপজেলার অধীনে থাকা সকল ইউনিয়ন ও ভোটকেন্দ্রে প্রবেশাধিকার পাবে।',
+  },
+  {
+    id: 'district',
+    label: 'জেলা ভিত্তিক',
+    hint: 'নির্বাচিত জেলার সকল উপজেলা, ইউনিয়ন ও ভোটকেন্দ্রে প্রবেশাধিকার পাবে।',
+  },
+  {
+    id: 'division',
+    label: 'বিভাগ ভিত্তিক',
+    hint: 'নির্বাচিত বিভাগের সকল জেলা ও ভোটকেন্দ্রে প্রবেশাধিকার পাবে।',
+  },
 ];
 
 function getPollingCenterLabel(c: { centerName?: string; votingCenter?: string }): string {
@@ -275,6 +316,7 @@ export function AdminConsoleView({
   const [requestSearch, setRequestSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [editingRequest, setEditingRequest] = useState<UserRequest | null>(null);
+  const [editAccessScope, setEditAccessScope] = useState<AccessScopeLevel>('center');
   const [editSelectedCenterId, setEditSelectedCenterId] = useState<string>('');
   const [editLocation, setEditLocation] = useState<BdLocationValue>({
     division: '',
@@ -412,12 +454,17 @@ export function AdminConsoleView({
     setRequestsError(null);
     try {
       const targetReq = requests.find((r) => r.userId === userId);
-      const matchedCenter = targetReq
-        ? findMatchingCenterForRequest(targetReq, centers)
-        : undefined;
+      const targetScope = targetReq
+        ? resolveUserAccessScope(targetReq, false)
+        : 'center';
+      const matchedCenter =
+        targetReq && targetScope === 'center'
+          ? findMatchingCenterForRequest(targetReq, centers)
+          : undefined;
 
       const updatePayload: Record<string, unknown> = {
         status,
+        accessScope: targetScope,
         updatedAt: Date.now(),
       };
       if (targetReq) {
@@ -426,12 +473,14 @@ export function AdminConsoleView({
         if (targetReq.upazila) updatePayload.upazila = targetReq.upazila;
         if (targetReq.union) updatePayload.union = targetReq.union;
         if (targetReq.ward) updatePayload.ward = targetReq.ward;
-        if (matchedCenter) {
-          updatePayload.centerId = matchedCenter.id;
-          updatePayload.centerName = getPollingCenterLabel(matchedCenter);
-        } else if (targetReq.centerName) {
-          updatePayload.centerName = targetReq.centerName;
-          if (targetReq.centerId) updatePayload.centerId = targetReq.centerId;
+        if (targetScope === 'center') {
+          if (matchedCenter) {
+            updatePayload.centerId = matchedCenter.id;
+            updatePayload.centerName = getPollingCenterLabel(matchedCenter);
+          } else if (targetReq.centerName) {
+            updatePayload.centerName = targetReq.centerName;
+            if (targetReq.centerId) updatePayload.centerId = targetReq.centerId;
+          }
         }
       }
 
@@ -477,19 +526,28 @@ export function AdminConsoleView({
   const openEditRequestModal = (req: UserRequest) => {
     setEditError(null);
     setEditingRequest(req);
-    const matchedCenter = findMatchingCenterForRequest(req, centers);
-    setEditSelectedCenterId(matchedCenter?.id || req.centerId || '');
+    const scope = resolveUserAccessScope(req, false);
+    setEditAccessScope(scope);
+    const matchedCenter =
+      scope === 'center' ? findMatchingCenterForRequest(req, centers) : undefined;
+    setEditSelectedCenterId(
+      scope === 'center' ? matchedCenter?.id || req.centerId || '' : ''
+    );
     setEditLocation({
       division: req.division || matchedCenter?.division || '',
       district: req.district || matchedCenter?.district || '',
       upazila: req.upazila || matchedCenter?.upazila || '',
       union: req.union || matchedCenter?.union || '',
       ward: req.ward || matchedCenter?.ward || '',
-      centerName: req.centerName || (matchedCenter ? getPollingCenterLabel(matchedCenter) : ''),
+      centerName:
+        scope === 'center'
+          ? req.centerName || (matchedCenter ? getPollingCenterLabel(matchedCenter) : '')
+          : '',
     });
   };
 
   const handleSelectCenterInEditModal = (centerId: string) => {
+    setEditAccessScope('center');
     setEditSelectedCenterId(centerId);
     const chosen = centers.find((c) => c.id === centerId);
     if (!chosen) return;
@@ -503,45 +561,115 @@ export function AdminConsoleView({
     });
   };
 
+  const editScopeMatchingCentersCount = useMemo(() => {
+    if (!editingRequest) return 0;
+    const previewReq: UserRequest = {
+      ...editingRequest,
+      accessScope: editAccessScope,
+      division: normalizeGeoText(editLocation.division),
+      district: normalizeGeoText(editLocation.district),
+      upazila: normalizeGeoText(editLocation.upazila),
+      union: normalizeGeoText(editLocation.union),
+      ward: normalizeGeoText(editLocation.ward),
+      centerId: editAccessScope === 'center' ? editSelectedCenterId : '',
+      centerName:
+        editAccessScope === 'center' ? normalizeGeoText(editLocation.centerName) : '',
+    };
+    return filterCentersByUserScope(centers, previewReq, false).length;
+  }, [editingRequest, editAccessScope, editLocation, editSelectedCenterId, centers]);
+
   const handleSaveEditedLocation = async (alsoApprove: boolean) => {
     if (!editingRequest) return;
     setEditError(null);
 
     const division = normalizeGeoText(editLocation.division);
-    const district = normalizeGeoText(editLocation.district);
-    const upazila = normalizeGeoText(editLocation.upazila);
-    const union = normalizeGeoText(editLocation.union);
-    const ward = normalizeGeoText(editLocation.ward);
-    const centerName = normalizeGeoText(editLocation.centerName);
+    const district =
+      editAccessScope === 'division' ? '' : normalizeGeoText(editLocation.district);
+    const upazila =
+      editAccessScope === 'division' || editAccessScope === 'district'
+        ? ''
+        : normalizeGeoText(editLocation.upazila);
+    const union =
+      editAccessScope === 'division' ||
+      editAccessScope === 'district' ||
+      editAccessScope === 'upazila'
+        ? ''
+        : normalizeGeoText(editLocation.union);
+    const ward =
+      editAccessScope === 'center' || editAccessScope === 'ward'
+        ? normalizeGeoText(editLocation.ward)
+        : '';
+    const centerName =
+      editAccessScope === 'center' ? normalizeGeoText(editLocation.centerName) : '';
 
-    if (!division || !district || !upazila || !union || !ward || !centerName) {
-      setEditError(
-        'অনুগ্রহ করে বিভাগ, জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড এবং ভোট কেন্দ্রের সবগুলো ঘর পূরণ করুন।'
-      );
+    const missing: string[] = [];
+    if (!division) missing.push('বিভাগ');
+    if (editAccessScope !== 'division' && !district) missing.push('জেলা');
+    if (
+      editAccessScope !== 'division' &&
+      editAccessScope !== 'district' &&
+      !upazila
+    ) {
+      missing.push('উপজেলা');
+    }
+    if (
+      editAccessScope !== 'division' &&
+      editAccessScope !== 'district' &&
+      editAccessScope !== 'upazila' &&
+      !union
+    ) {
+      missing.push('ইউনিয়ন');
+    }
+    if (
+      (editAccessScope === 'ward' || editAccessScope === 'center') &&
+      !ward
+    ) {
+      missing.push('ওয়ার্ড');
+    }
+    if (editAccessScope === 'center' && !centerName) {
+      missing.push('ভোট কেন্দ্র');
+    }
+
+    if (missing.length > 0) {
+      setEditError(`অনুগ্রহ করে প্রয়োজনীয় ঘরগুলো পূরণ করুন: ${missing.join(', ')}।`);
       return;
     }
 
-    // Resolve exact centerId from centers_list if selected or matched
-    const explicitCenter = editSelectedCenterId
-      ? centers.find(
-          (c) =>
-            c.id === editSelectedCenterId && getPollingCenterLabel(c) === centerName
-        )
-      : undefined;
+    // Resolve exact centerId from centers_list only when scope is 'center'
+    const explicitCenter =
+      editAccessScope === 'center' && editSelectedCenterId
+        ? centers.find(
+            (c) =>
+              c.id === editSelectedCenterId && getPollingCenterLabel(c) === centerName
+          )
+        : undefined;
     const matchedCenter =
-      explicitCenter || findCenterByLocationValue(editLocation, centers);
+      editAccessScope === 'center'
+        ? explicitCenter || findCenterByLocationValue(editLocation, centers)
+        : undefined;
 
     setSavingEdit(true);
     const userId = editingRequest.userId;
     try {
       const payload: Record<string, unknown> = {
+        accessScope: editAccessScope,
         division,
         district,
         upazila,
         union,
         ward,
-        centerName: matchedCenter ? getPollingCenterLabel(matchedCenter) : centerName,
-        centerId: matchedCenter ? matchedCenter.id : (editSelectedCenterId || ''),
+        centerName:
+          editAccessScope === 'center'
+            ? matchedCenter
+              ? getPollingCenterLabel(matchedCenter)
+              : centerName
+            : '',
+        centerId:
+          editAccessScope === 'center'
+            ? matchedCenter
+              ? matchedCenter.id
+              : editSelectedCenterId || ''
+            : '',
         ...(alsoApprove ? { status: 'approved' as const } : {}),
         updatedAt: Date.now(),
       };
@@ -1025,11 +1153,18 @@ export function AdminConsoleView({
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-3 text-slate-700">
-                        <div>
-                          {req.union}, ওয়ার্ড {req.ward}
+                      <td className="py-3 px-3 text-slate-700 space-y-0.5">
+                        <div className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                          {getAccessScopeDescriptionBn(req, false)}
                         </div>
-                        {req.centerName && (
+                        {(req.union || req.ward) && (
+                          <div>
+                            {[req.union, req.ward ? `ওয়ার্ড ${req.ward}` : '']
+                              .filter(Boolean)
+                              .join(', ')}
+                          </div>
+                        )}
+                        {resolveUserAccessScope(req, false) === 'center' && req.centerName && (
                           <div className="text-[11px] font-medium text-emerald-800 flex items-center gap-1.5 flex-wrap">
                             <span>কেন্দ্র: {req.centerName}</span>
                             {req.centerId ? (
@@ -1048,7 +1183,7 @@ export function AdminConsoleView({
                           </div>
                         )}
                         <div className="text-[11px] text-slate-500">
-                          {req.upazila} · {req.district} · {req.division}
+                          {[req.upazila, req.district, req.division].filter(Boolean).join(' · ') || '—'}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-slate-700 max-w-[200px] break-words">
@@ -1731,36 +1866,79 @@ export function AdminConsoleView({
                 </div>
               )}
 
-              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
-                <label className="block text-xs font-semibold text-emerald-950">
-                  ডাটাবেস থেকে সরাসরি ভোটকেন্দ্র নির্বাচন করুন (centers_list)
-                </label>
-                <select
-                  value={editSelectedCenterId}
-                  onChange={(e) => handleSelectCenterInEditModal(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-emerald-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                >
-                  <option value="">— আপলোডকৃত কেন্দ্রের তালিকা থেকে নির্বাচন করুন —</option>
-                  {centers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {getPollingCenterLabel(c) || 'নামহীন কেন্দ্র'} · {c.union} (ওয়ার্ড {c.ward}) —{' '}
-                      {c.upazila}, {c.district}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-emerald-900">
-                  তালিকা থেকে কেন্দ্র নির্বাচন করলে সঠিক centerId ও এলাকা স্বয়ংক্রিয়ভাবে যুক্ত হবে, ফলে ইউজার লগইন করলেই সরাসরি ভোটার তালিকা দেখতে পাবেন।
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-900">
+                    প্রবেশাধিকারের ধরন / অনুমোদনের স্তর (Access Scope)
+                  </label>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
+                    আওতাভুক্ত কেন্দ্র: {formatBnNumber(editScopeMatchingCentersCount)}টি
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {ACCESS_SCOPE_OPTIONS.map((opt) => {
+                    const active = editAccessScope === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setEditAccessScope(opt.id);
+                          if (opt.id !== 'center') {
+                            setEditSelectedCenterId('');
+                          }
+                        }}
+                        className={`px-3 py-2 text-xs font-semibold rounded-lg border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  {ACCESS_SCOPE_OPTIONS.find((o) => o.id === editAccessScope)?.hint}
                 </p>
               </div>
 
+              {editAccessScope === 'center' && (
+                <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                  <label className="block text-xs font-semibold text-emerald-950">
+                    ডাটাবেস থেকে সরাসরি ভোটকেন্দ্র নির্বাচন করুন (centers_list)
+                  </label>
+                  <select
+                    value={editSelectedCenterId}
+                    onChange={(e) => handleSelectCenterInEditModal(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-white border border-emerald-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  >
+                    <option value="">— আপলোডকৃত কেন্দ্রের তালিকা থেকে নির্বাচন করুন —</option>
+                    {centers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {getPollingCenterLabel(c) || 'নামহীন কেন্দ্র'} · {c.union} (ওয়ার্ড {c.ward}) —{' '}
+                        {c.upazila}, {c.district}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-emerald-900">
+                    তালিকা থেকে কেন্দ্র নির্বাচন করলে সঠিক centerId ও এলাকা স্বয়ংক্রিয়ভাবে যুক্ত হবে, ফলে ইউজার লগইন করলেই কেবল এই কেন্দ্রের ভোটার তালিকা দেখতে পাবেন।
+                  </p>
+                </div>
+              )}
+
               <BdLocationSelector
                 value={editLocation}
+                scopeLevel={editAccessScope}
                 onChange={(next) => {
                   setEditLocation(next);
-                  const matched = findCenterByLocationValue(next, centers);
-                  setEditSelectedCenterId(matched?.id || '');
+                  if (editAccessScope === 'center') {
+                    const matched = findCenterByLocationValue(next, centers);
+                    setEditSelectedCenterId(matched?.id || '');
+                  }
                 }}
-                requireCenterName={true}
+                requireCenterName={editAccessScope === 'center'}
                 enableDynamicCenterSuggestions={true}
                 preloadedCenters={centers}
               />
