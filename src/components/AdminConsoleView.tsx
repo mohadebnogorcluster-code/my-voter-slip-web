@@ -36,7 +36,9 @@ import {
 } from '../utils/slipHelpers';
 import {
   buildCentersList,
-  parseRtdbUsersSnapshot,
+  encodeEmailKey,
+  mergeUserRequestCollections,
+  normalizeEmail,
   parseRtdbVotersSnapshot,
   readCachedCenters,
   readCachedUsers,
@@ -263,11 +265,12 @@ export function AdminConsoleView({
     }
   };
 
-  // User Requests state (`users` node in RTDB)
+  // User Requests state (`user_requests` + `users` nodes in RTDB)
   const [requests, setRequests] = useState<UserRequest[]>(() => readCachedUsers());
   const [loadingRequests, setLoadingRequests] = useState(
     () => readCachedUsers().length === 0
   );
+  const [requestsError, setRequestsError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | UserRequestStatus>('all');
   const [requestSearch, setRequestSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
@@ -324,37 +327,48 @@ export function AdminConsoleView({
   useEffect(() => {
     const reqRef = ref(rtdb, 'user_requests');
     const usersRef = ref(rtdb, 'users');
-    let latestReqs: Record<string, unknown> = {};
-    let latestUsers: Record<string, unknown> = {};
+    let latestReqs: unknown = null;
+    let latestUsers: unknown = null;
+    let reqErrorMsg: string | null = null;
+    let usersErrorMsg: string | null = null;
 
     const updateCombined = () => {
-      const combined = { ...latestUsers, ...latestReqs };
-      const list = parseRtdbUsersSnapshot(combined);
+      const list = mergeUserRequestCollections(latestReqs, latestUsers);
       setRequests(list);
       writeCachedUsers(list);
       setLoadingRequests(false);
+      if (reqErrorMsg && usersErrorMsg) {
+        setRequestsError(
+          `আবেদন তালিকা পড়তে সমস্যা হয়েছে (Permission/Network): ${reqErrorMsg}`
+        );
+      } else {
+        setRequestsError(null);
+      }
     };
 
     const unsubReq = onValue(
       reqRef,
       (snap) => {
-        latestReqs = snap.val() || {};
+        reqErrorMsg = null;
+        latestReqs = snap.val();
         updateCombined();
       },
       (err) => {
-        handleDatabaseError(err, OperationType.LIST, 'user_requests');
+        reqErrorMsg = err instanceof Error ? err.message : String(err);
+        updateCombined();
       }
     );
 
     const unsubUsers = onValue(
       usersRef,
       (snap) => {
-        latestUsers = snap.val() || {};
+        usersErrorMsg = null;
+        latestUsers = snap.val();
         updateCombined();
       },
       (err) => {
-        setLoadingRequests(false);
-        handleDatabaseError(err, OperationType.LIST, 'users');
+        usersErrorMsg = err instanceof Error ? err.message : String(err);
+        updateCombined();
       }
     );
 
@@ -395,12 +409,12 @@ export function AdminConsoleView({
 
   const handleUpdateUserStatus = async (userId: string, status: UserRequestStatus) => {
     setUpdatingUid(userId);
+    setRequestsError(null);
     try {
       const targetReq = requests.find((r) => r.userId === userId);
-      const matchedCenter =
-        targetReq
-          ? findMatchingCenterForRequest(targetReq, centers)
-          : undefined;
+      const matchedCenter = targetReq
+        ? findMatchingCenterForRequest(targetReq, centers)
+        : undefined;
 
       const updatePayload: Record<string, unknown> = {
         status,
@@ -421,12 +435,40 @@ export function AdminConsoleView({
         }
       }
 
-      await Promise.all([
-        update(ref(rtdb, `user_requests/${userId}`), updatePayload).catch(() => {}),
-        update(ref(rtdb, `users/${userId}`), updatePayload).catch(() => {}),
-      ]);
+      const writeTasks: Promise<unknown>[] = [
+        update(ref(rtdb, `user_requests/${userId}`), updatePayload),
+        update(ref(rtdb, `users/${userId}`), updatePayload),
+      ];
+      if (targetReq?.rtdbRequestKey && targetReq.rtdbRequestKey !== userId) {
+        writeTasks.push(
+          update(ref(rtdb, `user_requests/${targetReq.rtdbRequestKey}`), updatePayload)
+        );
+      }
+      if (targetReq?.email) {
+        const emailKey = encodeEmailKey(targetReq.email);
+        if (status === 'approved') {
+          writeTasks.push(
+            set(ref(rtdb, `approved_emails/${emailKey}`), {
+              ...targetReq,
+              ...updatePayload,
+              userId,
+              email: targetReq.email,
+              emailLower: normalizeEmail(targetReq.email),
+            })
+          );
+        } else {
+          writeTasks.push(remove(ref(rtdb, `approved_emails/${emailKey}`)));
+        }
+      }
+
+      const results = await Promise.allSettled(writeTasks);
+      if (!results.some((r) => r.status === 'fulfilled')) {
+        setRequestsError('ইউজারের অবস্থা হালনাগাদ করা যায়নি। ডাটাবেস অনুমতি যাচাই করুন।');
+      }
     } catch (err) {
-      handleDatabaseError(err, OperationType.UPDATE, `user_requests/${userId}`);
+      setRequestsError(
+        err instanceof Error ? err.message : 'ইউজারের অবস্থা হালনাগাদ করতে সমস্যা হয়েছে।'
+      );
     } finally {
       setUpdatingUid(null);
     }
@@ -503,16 +545,38 @@ export function AdminConsoleView({
         ...(alsoApprove ? { status: 'approved' as const } : {}),
         updatedAt: Date.now(),
       };
-      await Promise.all([
+      const writeTasks: Promise<unknown>[] = [
         update(ref(rtdb, `user_requests/${userId}`), payload),
-        update(ref(rtdb, `users/${userId}`), payload).catch(() => {}),
-      ]);
+        update(ref(rtdb, `users/${userId}`), payload),
+      ];
+      if (editingRequest.rtdbRequestKey && editingRequest.rtdbRequestKey !== userId) {
+        writeTasks.push(
+          update(ref(rtdb, `user_requests/${editingRequest.rtdbRequestKey}`), payload)
+        );
+      }
+      if (editingRequest.email && (alsoApprove || editingRequest.status === 'approved')) {
+        const emailKey = encodeEmailKey(editingRequest.email);
+        writeTasks.push(
+          set(ref(rtdb, `approved_emails/${emailKey}`), {
+            ...editingRequest,
+            ...payload,
+            userId,
+            status: alsoApprove ? 'approved' : editingRequest.status,
+            email: editingRequest.email,
+            emailLower: normalizeEmail(editingRequest.email),
+          })
+        );
+      }
+      const results = await Promise.allSettled(writeTasks);
+      if (!results.some((r) => r.status === 'fulfilled')) {
+        setEditError('তথ্য সংরক্ষণ করতে সমস্যা হয়েছে। ডাটাবেস অনুমতি যাচাই করুন।');
+        return;
+      }
       setEditingRequest(null);
     } catch (err) {
       setEditError(
         err instanceof Error ? err.message : 'তথ্য সংরক্ষণ করতে সমস্যা হয়েছে।'
       );
-      handleDatabaseError(err, OperationType.UPDATE, `user_requests/${userId}`);
     } finally {
       setSavingEdit(false);
     }
@@ -804,7 +868,17 @@ export function AdminConsoleView({
     return requests.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (!q) return true;
-      return [r.name, r.phone, r.division, r.district, r.upazila, r.union, r.paymentNote]
+      return [
+        r.name,
+        r.phone,
+        r.email ?? '',
+        r.division,
+        r.district,
+        r.upazila,
+        r.union,
+        r.centerName ?? '',
+        r.paymentNote,
+      ]
         .join(' ')
         .toLowerCase()
         .includes(q);
@@ -910,6 +984,13 @@ export function AdminConsoleView({
             </div>
           </div>
 
+          {requestsError && (
+            <div className="mx-4 mt-4 flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+              <span>{requestsError}</span>
+            </div>
+          )}
+
           {loadingRequests ? (
             <div className="p-12 flex items-center justify-center gap-2 text-sm text-slate-500">
               <Loader2 className="w-5 h-5 animate-spin text-emerald-700" />
@@ -936,8 +1017,13 @@ export function AdminConsoleView({
                   {filteredRequests.map((req) => (
                     <tr key={req.userId} className="hover:bg-slate-50">
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{req.name}</div>
+                        <div className="font-semibold text-slate-900">{req.name || 'নামহীন ব্যবহারকারী'}</div>
                         <div className="font-mono tabular-nums text-slate-600">{req.phone}</div>
+                        {req.email && (
+                          <div className="text-[11px] font-mono text-slate-500 truncate max-w-[200px]">
+                            {req.email}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-slate-700">
                         <div>

@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { getDatabase } from 'firebase/database';
 
 export const firebaseConfig = {
@@ -22,6 +27,9 @@ export function isSuperAdminEmail(email: string | null | undefined): boolean {
 export const app = initializeApp(firebaseConfig);
 export const rtdb = getDatabase(app);
 export const auth = getAuth(app);
+setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Ignore persistence errors in restricted private/iframe environments
+});
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

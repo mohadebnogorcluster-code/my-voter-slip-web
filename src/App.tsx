@@ -20,11 +20,16 @@ import type {
 import { buildDefaultPrintConfig, formatBnNumber } from './utils/slipHelpers';
 import {
   buildCentersList,
+  encodeEmailKey,
   extractSettingsFromRtdb,
+  findExistingAccountByEmail,
+  mergeUserRecordPair,
+  normalizeUserRequestRecord,
   parseRtdbVotersSnapshot,
   readCachedCenters,
   readCachedSeatPlans,
   readCachedVoters,
+  syncAccountAcrossNodes,
   writeCachedCenters,
   writeCachedSeatPlans,
   writeCachedVoters,
@@ -93,7 +98,8 @@ function PortalShell() {
     return () => unsub();
   }, []);
 
-  // Recognize Super Admin & subscribe once to RTDB `users/${uid}` (zero re-subscription loops)
+  // Recognize Super Admin & subscribe to BOTH RTDB `users/${uid}` and `user_requests/${uid}`
+  // plus cross-browser email detection/synchronization
   useEffect(() => {
     if (!user) return;
     let active = true;
@@ -135,50 +141,136 @@ function PortalShell() {
 
     checkAdminRecord();
 
-    const userPath = `users/${user.uid}`;
+    let latestUserNode: UserRequest | null = null;
+    let latestRequestNode: UserRequest | null = null;
+    let latestEmailSynced: UserRequest | null = null;
+    let usersLoaded = false;
+    let reqsLoaded = false;
+    let emailChecked = !user.email;
+    let emailIndexSyncedOnce = false;
+
+    const applyHydratedAccount = (data: UserRequest | null) => {
+      if (!active) return;
+      userRequestRef.current = data;
+      setUserRequest(data);
+      if (data) {
+        if (data.role === 'admin') {
+          setIsAdmin(true);
+        }
+        setPrintConfig((prev) => {
+          const base = configHydratedRef.current ? prev : buildDefaultPrintConfig(data);
+          configHydratedRef.current = true;
+          const { slipConfigPatch } = extractSettingsFromRtdb(
+            rawSettingsRef.current,
+            base,
+            data
+          );
+          return { ...base, ...slipConfigPatch };
+        });
+
+        // Ensure approved email index is synced so any other browser detects it instantly
+        if (data.status === 'approved' && user.email && !emailIndexSyncedOnce) {
+          emailIndexSyncedOnce = true;
+          set(ref(rtdb, `approved_emails/${encodeEmailKey(user.email)}`), {
+            ...data,
+            userId: user.uid,
+            email: user.email,
+            emailLower: user.email.trim().toLowerCase(),
+            updatedAt: data.updatedAt ?? Date.now(),
+          }).catch(() => {});
+        }
+      }
+      if (usersLoaded || reqsLoaded || emailChecked) {
+        setRequestChecked(true);
+      }
+    };
+
+    const recomputeAccount = () => {
+      const mergedDirect = mergeUserRecordPair(latestUserNode, latestRequestNode);
+      const best = mergeUserRecordPair(mergedDirect, latestEmailSynced);
+      applyHydratedAccount(best);
+    };
+
     const unsubUser = onValue(
-      ref(rtdb, userPath),
+      ref(rtdb, `users/${user.uid}`),
       (snap) => {
         if (!active) return;
-        const val = snap.val();
-        if (val && typeof val === 'object') {
-          const data: UserRequest = {
-            ...(val as UserRequest),
-            userId: user.uid,
-          };
-          userRequestRef.current = data;
-          setUserRequest(data);
-          if (data.role === 'admin') {
-            setIsAdmin(true);
-          }
-          setPrintConfig((prev) => {
-            const base = configHydratedRef.current ? prev : buildDefaultPrintConfig(data);
-            configHydratedRef.current = true;
-            const { slipConfigPatch } = extractSettingsFromRtdb(
-              rawSettingsRef.current,
-              base,
-              data
-            );
-            return { ...base, ...slipConfigPatch };
-          });
-        } else {
-          userRequestRef.current = null;
-          setUserRequest(null);
-        }
-        setRequestChecked(true);
+        usersLoaded = true;
+        latestUserNode = snap.exists()
+          ? normalizeUserRequestRecord(user.uid, snap.val(), 'users')
+          : null;
+        recomputeAccount();
       },
-      (err) => {
+      () => {
         if (!active) return;
-        setRequestChecked(true);
-        handleDatabaseError(err, OperationType.GET, userPath);
+        usersLoaded = true;
+        recomputeAccount();
       }
     );
+
+    const unsubReq = onValue(
+      ref(rtdb, `user_requests/${user.uid}`),
+      (snap) => {
+        if (!active) return;
+        reqsLoaded = true;
+        latestRequestNode = snap.exists()
+          ? normalizeUserRequestRecord(user.uid, snap.val(), 'user_requests')
+          : null;
+        recomputeAccount();
+      },
+      () => {
+        if (!active) return;
+        reqsLoaded = true;
+        recomputeAccount();
+      }
+    );
+
+    // Detect any existing active/approved account by email across browsers & mobile app
+    if (user.email) {
+      findExistingAccountByEmail(rtdb, user.email, user.uid)
+        .then(async (found) => {
+          if (!active) return;
+          emailChecked = true;
+          if (found) {
+            const normalizedForCurrentUid: UserRequest = {
+              ...found,
+              userId: user.uid,
+              email: user.email ?? found.email,
+            };
+            latestEmailSynced = normalizedForCurrentUid;
+            recomputeAccount();
+
+            // Synchronize to current UID's nodes if missing or status upgraded
+            const mergedDirect = mergeUserRecordPair(latestUserNode, latestRequestNode);
+            if (
+              !mergedDirect ||
+              (normalizedForCurrentUid.status === 'approved' &&
+                mergedDirect.status !== 'approved')
+            ) {
+              await syncAccountAcrossNodes(
+                rtdb,
+                user.uid,
+                user.email,
+                normalizedForCurrentUid
+              );
+            }
+          } else {
+            recomputeAccount();
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          emailChecked = true;
+          recomputeAccount();
+        });
+    }
 
     return () => {
       active = false;
       unsubUser();
+      unsubReq();
     };
-  }, [user?.uid]);
+  }, [user?.uid, user?.email]);
 
   const handleSyncVotersIntoQueue = (latestVoters: VoterRecord[]) => {
     if (latestVoters.length === 0) return;
@@ -326,12 +418,30 @@ function PortalShell() {
     );
   }
 
+  const handleSyncAccountByEmail = async (emailOverride?: string): Promise<boolean> => {
+    if (!user) return false;
+    const lookupEmail = (emailOverride || user.email || '').trim();
+    if (!lookupEmail) return false;
+    const found = await findExistingAccountByEmail(rtdb, lookupEmail, user.uid);
+    if (!found) return false;
+    const synced: UserRequest = {
+      ...found,
+      userId: user.uid,
+      email: user.email || found.email || lookupEmail,
+    };
+    await syncAccountAcrossNodes(rtdb, user.uid, user.email || lookupEmail, synced);
+    userRequestRef.current = synced;
+    setUserRequest(synced);
+    return synced.status === 'approved';
+  };
+
   if (!hasWorkspaceAccess) {
     return (
       <ActivationView
         user={user}
         existingRequest={userRequest}
         onSignOut={handleSignOut}
+        onSyncAccountByEmail={handleSyncAccountByEmail}
       />
     );
   }

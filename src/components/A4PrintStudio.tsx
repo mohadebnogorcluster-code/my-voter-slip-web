@@ -109,7 +109,10 @@ export function A4PrintStudio({
     try {
       await update(ref(rtdb, 'settings/slipConfig'), basePayload);
       if (userRequest) {
-        await update(ref(rtdb, `users/${userId}`), basePayload);
+        await Promise.allSettled([
+          update(ref(rtdb, `users/${userId}`), basePayload),
+          update(ref(rtdb, `user_requests/${userId}`), basePayload),
+        ]);
       }
       setSavedMessage('প্রচারণা ও প্রিন্টারের তথ্য Realtime Database-এ সংরক্ষিত হয়েছে।');
       setTimeout(() => setSavedMessage(null), 3500);

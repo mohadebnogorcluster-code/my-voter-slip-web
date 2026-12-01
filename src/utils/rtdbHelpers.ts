@@ -1,8 +1,20 @@
+import {
+  equalTo,
+  get,
+  orderByChild,
+  query,
+  ref,
+  remove,
+  set,
+  update,
+  type Database,
+} from 'firebase/database';
 import type {
   PollingCenter,
   SeatPlanRecord,
   SlipPrintConfig,
   UserRequest,
+  UserRequestStatus,
   VoterRecord,
 } from '../types/schema';
 import { buildDeterministicCenterId } from './csvVoterParser';
@@ -243,51 +255,302 @@ export function buildCentersList(
   return list;
 }
 
-export function parseRtdbUsersSnapshot(rawVal: unknown): UserRequest[] {
+export function normalizeEmail(email?: string | null): string {
+  return (email ?? '').trim().toLowerCase();
+}
+
+export function encodeEmailKey(email: string): string {
+  return normalizeEmail(email)
+    .replace(/\./g, '_dot_')
+    .replace(/@/g, '_at_')
+    .replace(/[#$\[\]\/]/g, '_');
+}
+
+function normalizeUserStatus(rawStatus: unknown): UserRequestStatus {
+  const s = String(rawStatus ?? '').trim().toLowerCase();
+  if (s === 'approved' || s === 'active' || s === 'verified') return 'approved';
+  if (s === 'blocked' || s === 'suspended' || s === 'disabled' || s === 'rejected') {
+    return 'blocked';
+  }
+  return 'pending';
+}
+
+export function normalizeUserRequestRecord(
+  key: string,
+  val: unknown,
+  sourceNode?: 'user_requests' | 'users' | 'approved_emails'
+): UserRequest | null {
+  if (!val || typeof val !== 'object') return null;
+  const u = val as Record<string, unknown>;
+  const resolvedUid = String(u.userId ?? u.uid ?? key).trim() || key;
+  const centerNameRaw = String(u.centerName ?? u.votingCenter ?? '').trim();
+
+  return {
+    userId: resolvedUid,
+    rtdbRequestKey: sourceNode === 'user_requests' ? key : undefined,
+    name: String(u.name ?? u.displayName ?? u.fullName ?? '').trim(),
+    phone: String(u.phone ?? u.mobile ?? u.phoneNumber ?? '').trim(),
+    division: String(u.division ?? '').trim(),
+    district: String(u.district ?? '').trim(),
+    upazila: String(u.upazila ?? '').trim(),
+    union: String(u.union ?? '').trim(),
+    ward: String(u.ward ?? '').trim(),
+    centerId: u.centerId ? String(u.centerId).trim() : undefined,
+    centerName: centerNameRaw || undefined,
+    paymentNote: String(
+      u.paymentNote ?? u.trxId ?? u.transactionId ?? u.note ?? ''
+    ).trim(),
+    deviceId: String(u.deviceId ?? '').trim(),
+    email: u.email ? String(u.email).trim() : undefined,
+    role: u.role ? String(u.role).trim() : undefined,
+    electionNameYear: u.electionNameYear ? String(u.electionNameYear) : undefined,
+    postName: u.postName ? String(u.postName) : undefined,
+    candidateName: u.candidateName ? String(u.candidateName) : undefined,
+    symbolName: u.symbolName ? String(u.symbolName) : undefined,
+    candidatePhotoUrl: u.candidatePhotoUrl ? String(u.candidatePhotoUrl) : undefined,
+    symbolPhotoUrl: u.symbolPhotoUrl ? String(u.symbolPhotoUrl) : undefined,
+    printerNameAddress: u.printerNameAddress ? String(u.printerNameAddress) : undefined,
+    printQuantity: u.printQuantity ? String(u.printQuantity) : undefined,
+    printDate: u.printDate ? String(u.printDate) : undefined,
+    topBadgeText: u.topBadgeText ? String(u.topBadgeText) : undefined,
+    redRibbonText: u.redRibbonText ? String(u.redRibbonText) : undefined,
+    campaignSlogan: u.campaignSlogan ? String(u.campaignSlogan) : undefined,
+    bottomBadgeText: u.bottomBadgeText ? String(u.bottomBadgeText) : undefined,
+    footerNote: u.footerNote ? String(u.footerNote) : undefined,
+    status: normalizeUserStatus(u.status),
+    createdAt: (u.createdAt as UserRequest['createdAt']) ?? null,
+    updatedAt: (u.updatedAt as UserRequest['updatedAt']) ?? null,
+  };
+}
+
+export function mergeUserRecordPair(
+  primary: UserRequest | null,
+  secondary: UserRequest | null
+): UserRequest | null {
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+
+  const t1 = toTimestampMillis(primary.updatedAt);
+  const t2 = toTimestampMillis(secondary.updatedAt);
+  // Prefer newer record; if timestamps tie, prefer 'approved' over 'pending'
+  let newer = primary;
+  let older = secondary;
+  if (t2 > t1) {
+    newer = secondary;
+    older = primary;
+  } else if (t2 === t1 && secondary.status === 'approved' && primary.status !== 'approved') {
+    newer = secondary;
+    older = primary;
+  }
+
+  return {
+    ...older,
+    ...newer,
+    userId: newer.userId || older.userId,
+    rtdbRequestKey: primary.rtdbRequestKey || secondary.rtdbRequestKey,
+    name: newer.name || older.name,
+    phone: newer.phone || older.phone,
+    email: newer.email || older.email,
+    division: newer.division || older.division,
+    district: newer.district || older.district,
+    upazila: newer.upazila || older.upazila,
+    union: newer.union || older.union,
+    ward: newer.ward || older.ward,
+    centerId: newer.centerId || older.centerId,
+    centerName: newer.centerName || older.centerName,
+    paymentNote: newer.paymentNote || older.paymentNote,
+    deviceId: newer.deviceId || older.deviceId,
+    role: newer.role || older.role,
+    createdAt: older.createdAt ?? newer.createdAt,
+    updatedAt: Math.max(t1, t2) || newer.updatedAt || older.updatedAt,
+  };
+}
+
+export function parseRtdbUsersSnapshot(
+  rawVal: unknown,
+  sourceNode?: 'user_requests' | 'users'
+): UserRequest[] {
   if (!rawVal || typeof rawVal !== 'object') return [];
   const list: UserRequest[] = [];
-  Object.entries(rawVal as Record<string, unknown>).forEach(([uid, val]) => {
-    if (!val || typeof val !== 'object') return;
-    const u = val as Partial<UserRequest>;
-    list.push({
-      userId: u.userId || uid,
-      name: String(u.name ?? ''),
-      phone: String(u.phone ?? ''),
-      division: String(u.division ?? ''),
-      district: String(u.district ?? ''),
-      upazila: String(u.upazila ?? ''),
-      union: String(u.union ?? ''),
-      ward: String(u.ward ?? ''),
-      centerId: u.centerId ? String(u.centerId) : undefined,
-      centerName: u.centerName ? String(u.centerName) : undefined,
-      paymentNote: String(u.paymentNote ?? ''),
-      deviceId: String(u.deviceId ?? ''),
-      email: u.email ? String(u.email) : undefined,
-      role: u.role ? String(u.role) : undefined,
-      electionNameYear: u.electionNameYear ? String(u.electionNameYear) : undefined,
-      postName: u.postName ? String(u.postName) : undefined,
-      candidateName: u.candidateName ? String(u.candidateName) : undefined,
-      symbolName: u.symbolName ? String(u.symbolName) : undefined,
-      candidatePhotoUrl: u.candidatePhotoUrl ? String(u.candidatePhotoUrl) : undefined,
-      symbolPhotoUrl: u.symbolPhotoUrl ? String(u.symbolPhotoUrl) : undefined,
-      printerNameAddress: u.printerNameAddress ? String(u.printerNameAddress) : undefined,
-      printQuantity: u.printQuantity ? String(u.printQuantity) : undefined,
-      printDate: u.printDate ? String(u.printDate) : undefined,
-      topBadgeText: u.topBadgeText ? String(u.topBadgeText) : undefined,
-      redRibbonText: u.redRibbonText ? String(u.redRibbonText) : undefined,
-      campaignSlogan: u.campaignSlogan ? String(u.campaignSlogan) : undefined,
-      bottomBadgeText: u.bottomBadgeText ? String(u.bottomBadgeText) : undefined,
-      footerNote: u.footerNote ? String(u.footerNote) : undefined,
-      status:
-        u.status === 'approved' || u.status === 'blocked' || u.status === 'pending'
-          ? u.status
-          : 'pending',
-      createdAt: u.createdAt ?? null,
-      updatedAt: u.updatedAt ?? null,
-    });
+  Object.entries(rawVal as Record<string, unknown>).forEach(([key, val]) => {
+    const normalized = normalizeUserRequestRecord(key, val, sourceNode);
+    if (normalized) list.push(normalized);
   });
   list.sort((a, b) => toTimestampMillis(b.updatedAt) - toTimestampMillis(a.updatedAt));
   return list;
+}
+
+export function mergeUserRequestCollections(
+  userRequestsRaw: unknown,
+  usersRaw: unknown
+): UserRequest[] {
+  const map = new Map<string, UserRequest>();
+
+  const reqList = parseRtdbUsersSnapshot(userRequestsRaw, 'user_requests');
+  const usersList = parseRtdbUsersSnapshot(usersRaw, 'users');
+
+  for (const item of usersList) {
+    const existing = map.get(item.userId) ?? null;
+    const merged = mergeUserRecordPair(existing, item);
+    if (merged) map.set(item.userId, merged);
+  }
+
+  for (const item of reqList) {
+    const existing = map.get(item.userId) ?? null;
+    const merged = mergeUserRecordPair(existing, item);
+    if (merged) map.set(item.userId, merged);
+  }
+
+  const list = Array.from(map.values());
+  list.sort((a, b) => toTimestampMillis(b.updatedAt) - toTimestampMillis(a.updatedAt));
+  return list;
+}
+
+function pickBestEmailAccount(candidates: UserRequest[]): UserRequest | null {
+  if (candidates.length === 0) return null;
+  const sorted = [...candidates].sort((a, b) => {
+    const rank = (s: UserRequestStatus) => (s === 'approved' ? 3 : s === 'pending' ? 2 : 1);
+    const rankDiff = rank(b.status) - rank(a.status);
+    if (rankDiff !== 0) return rankDiff;
+    return toTimestampMillis(b.updatedAt) - toTimestampMillis(a.updatedAt);
+  });
+  return sorted[0];
+}
+
+export async function findExistingAccountByEmail(
+  db: Database,
+  email: string | null | undefined,
+  currentUid?: string
+): Promise<UserRequest | null> {
+  const targetEmail = normalizeEmail(email);
+  if (!targetEmail) return null;
+
+  const candidates: UserRequest[] = [];
+
+  // 1. Fast O(1) lookup via `approved_emails/{emailKey}`
+  try {
+    const emailSnap = await get(ref(db, `approved_emails/${encodeEmailKey(targetEmail)}`));
+    if (emailSnap.exists()) {
+      const rec = normalizeUserRequestRecord(
+        currentUid || encodeEmailKey(targetEmail),
+        emailSnap.val(),
+        'approved_emails'
+      );
+      if (rec && (!rec.email || normalizeEmail(rec.email) === targetEmail)) {
+        candidates.push({ ...rec, email: rec.email || email?.trim() || targetEmail });
+      }
+    }
+  } catch {
+    // Ignore if node doesn't exist or rules restrict it
+  }
+
+  // 2. Indexed query on `user_requests` and `users` by `email` (tries lowercase & raw)
+  const emailVariants = Array.from(
+    new Set([targetEmail, (email ?? '').trim()].filter(Boolean))
+  );
+  for (const node of ['user_requests', 'users'] as const) {
+    for (const emailVal of emailVariants) {
+      try {
+        const q = query(ref(db, node), orderByChild('email'), equalTo(emailVal));
+        const snap = await get(q);
+        if (snap.exists()) {
+          const parsed = parseRtdbUsersSnapshot(snap.val(), node);
+          parsed.forEach((item) => {
+            if (normalizeEmail(item.email) === targetEmail) {
+              candidates.push(item);
+            }
+          });
+        }
+      } catch {
+        // Unindexed or restricted query — fallback below handles it
+      }
+    }
+  }
+
+  // 3. Fallback full-node scan if no approved match found via index yet
+  if (!candidates.some((c) => c.status === 'approved')) {
+    for (const node of ['user_requests', 'users'] as const) {
+      try {
+        const snap = await get(ref(db, node));
+        if (snap.exists()) {
+          const parsed = parseRtdbUsersSnapshot(snap.val(), node);
+          parsed.forEach((item) => {
+            if (normalizeEmail(item.email) === targetEmail) {
+              candidates.push(item);
+            }
+          });
+        }
+      } catch {
+        // Non-admin rules may disallow listing all users/user_requests; fail softly
+      }
+    }
+  }
+
+  return pickBestEmailAccount(candidates);
+}
+
+export async function syncAccountAcrossNodes(
+  db: Database,
+  uid: string,
+  email: string | null | undefined,
+  account: UserRequest
+): Promise<void> {
+  const cleanEmail = (account.email || email || '').trim();
+  const payload: Record<string, unknown> = {
+    userId: uid,
+    email: cleanEmail,
+    name: account.name || '',
+    phone: account.phone || '',
+    division: account.division || '',
+    district: account.district || '',
+    upazila: account.upazila || '',
+    union: account.union || '',
+    ward: account.ward || '',
+    centerName: account.centerName || '',
+    paymentNote: account.paymentNote || '',
+    deviceId: account.deviceId || '',
+    status: account.status,
+    updatedAt: account.updatedAt ?? Date.now(),
+  };
+
+  if (account.centerId) payload.centerId = account.centerId;
+  if (account.role) payload.role = account.role;
+  if (account.createdAt) payload.createdAt = account.createdAt;
+  if (account.electionNameYear) payload.electionNameYear = account.electionNameYear;
+  if (account.postName) payload.postName = account.postName;
+  if (account.candidateName) payload.candidateName = account.candidateName;
+  if (account.symbolName) payload.symbolName = account.symbolName;
+  if (account.candidatePhotoUrl) payload.candidatePhotoUrl = account.candidatePhotoUrl;
+  if (account.symbolPhotoUrl) payload.symbolPhotoUrl = account.symbolPhotoUrl;
+  if (account.topBadgeText) payload.topBadgeText = account.topBadgeText;
+  if (account.redRibbonText) payload.redRibbonText = account.redRibbonText;
+  if (account.campaignSlogan) payload.campaignSlogan = account.campaignSlogan;
+  if (account.bottomBadgeText) payload.bottomBadgeText = account.bottomBadgeText;
+  if (account.footerNote) payload.footerNote = account.footerNote;
+  if (account.printerNameAddress) payload.printerNameAddress = account.printerNameAddress;
+  if (account.printQuantity) payload.printQuantity = account.printQuantity;
+  if (account.printDate) payload.printDate = account.printDate;
+
+  const ops: Promise<unknown>[] = [
+    update(ref(db, `users/${uid}`), payload).catch(() => {}),
+    update(ref(db, `user_requests/${uid}`), payload).catch(() => {}),
+  ];
+
+  if (cleanEmail) {
+    const emailKey = encodeEmailKey(cleanEmail);
+    if (account.status === 'approved') {
+      ops.push(
+        set(ref(db, `approved_emails/${emailKey}`), {
+          ...payload,
+          emailLower: normalizeEmail(cleanEmail),
+        }).catch(() => {})
+      );
+    } else if (account.status === 'blocked') {
+      ops.push(remove(ref(db, `approved_emails/${emailKey}`)).catch(() => {}));
+    }
+  }
+
+  await Promise.all(ops);
 }
 
 export function extractSettingsFromRtdb(

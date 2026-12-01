@@ -80,6 +80,7 @@ export interface SeatPlanRecord {
 
 export interface UserRequest {
   userId: string;
+  rtdbRequestKey?: string;
   name: string;
   phone: string;
   division: string;
