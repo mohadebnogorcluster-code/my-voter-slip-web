@@ -1,0 +1,268 @@
+!pip install pymupdf pandas openpyxl -q
+
+import fitz
+import re
+import unicodedata
+import pandas as pd
+from openpyxl.styles import numbers
+from google.colab import files
+
+
+# ============================================================
+# ১. বিজয় থেকে ইউনিকোড কনভার্টার
+# ============================================================
+def bijoy_to_unicode(text):
+    if not text:
+        return ""
+
+    text = text.replace('\x8e', ' ').replace('\xa0', ' ')
+    text = re.sub(r'[\x00-\x09\x0b-\x1f\x7f\u200b\u200c\u200d]', ' ', text)
+    text = text.replace('◌্', '').replace('◌', '')
+
+    pre_fixes = [
+        ('Ïভাটার', 'ভোটার'), ('তািলকা', 'তালিকা'), ('মিহলা', 'মহিলা'), ('পুƁষ', 'পুরুষ'),
+        ('িপতা:', 'পিতা:'), ('Ïপশা:', 'পেশা:'), ('জĥ তািরখ:', 'জন্ম তারিখ:'),
+        ('িঠকানা:', 'ঠিকানা:'), ('Ïমাছাঃ', 'মোছাঃ'), ('Ïমাসাঃ', 'মোসাঃ'), ('Ïমাঃ', 'মোঃ'),
+        ('সাতÙীরা', 'সাতক্ষীরা'), ('Ðবকারী', 'বৈকারী'), ('বইকারী', 'বৈকারী'), ('ৈবকারী', 'বৈকারী'),
+        ('ওয়াডÎ', 'ওয়ার্ড'), ('গৃিহনী', 'গৃহিণী'), ('গৃহনিী', 'গৃহিণী'), ('ছাĔ/ছাĔী', 'ছাত্র/ছাত্রী'),
+        ('িশÙক', 'শিক্ষক'), ('শক্ষিক', 'শিক্ষক'), ('Ïবকার', 'বেকার'), ('বকোর', 'বেকার'),
+        ('িদনমজুর', 'দিনমজুর'), ('দনিমজুর', 'দিনমজুর'),
+        ('পূবÎ', 'পূর্ব'), ('পুবÎ', 'পূর্ব'), ('পৃবÎ', 'পূর্ব'), ('পূবর্পাড়া', 'পূর্বপাড়া'),
+        ('পিŔম', 'পশ্চিম'), ('পৃিŔম', 'পশ্চিম'), ('পি‘চম', 'পশ্চিম'), ('পশ্চমি', 'পশ্চিম'),
+        ('Řমিক', 'শ্রমিক'), ('Ĵাইমারি', 'প্রাইমারি'), ('Ĵাইমারী', 'প্রাইমারী'),
+        ('মস্ত্রিী', 'মিস্ত্রী'), ('িমűী', 'মিস্ত্রী'), ('ăাইভার', 'ড্রাইভার'),
+        ('বলফিŏ', 'বলফিল্ড'), ('বল ফিŏ', 'বলফিল্ড'), ('বলিফŏ', 'বলফিল্ড'),
+        ('অįাį', 'অন্যান্য'), ('রেজিেŢশন', 'রেজিস্ট্রেশন'),
+        ('ম ডল', 'মণ্ডল'), ('মŒডল', 'মণ্ডল'), ('মডল', 'মণ্ডল'), ('মćল', 'মঙ্গল'), ('Ïমাড়ল', 'মোড়ল'),
+        ('ÏমালËা', 'মোল্ল্যা'), ('ÏমাŌা', 'মোল্লা'), ('মলËা', 'মল্ল্যা'),
+        ('িবśাস', 'বিশ্বাস'), ('বশ্বিাস', 'বিশ্বাস'), ('আ×ার', 'আক্তার'), ('মু×া', 'মুক্তা'), ('Ïমা×ার', 'মোক্তার'),
+        ('আĺুল', 'আব্দুল'), ('আĺুর', 'আব্দুর'), ('আĺুস', 'আব্দুস'), ('আĺুŌাহ', 'আব্দুল্লাহ'),
+        ('উėীন', 'উদ্দীন'), ('উিėন', 'উদ্দিন'), ('উদ্দনি', 'উদ্দীন'), ('িসয়ামėীন', 'সিয়ামদ্দীন'), ('িনয়ামėীন', 'নিয়ামদ্দীন'),
+        ('রাõাক', 'রাজ্জাক'), ('সõাদ', 'সজ্জাদ'), ('Ïমাজা ফার', 'মোজাফ্ফর'),
+        ('মোজােŇল', 'মোজাম্মেল'), ('আহেŇদ', 'আহম্মেদ'), ('মোহাŇাদ', 'মোহাম্মদ'), ('মোহাŇদ', 'মোহাম্মদ'),
+        ('আļাস', 'আব্বাস'), ('জļার', 'জব্বার'), ('রাļানী', 'রাব্বানী'), ('সািļর', 'সাব্বির'),
+        ('ƁƆল', 'রুহুল'), ('Ɓপভান', 'রূপভান'), ('Ɓপালী', 'রূপালী'), ('Ɓিপয়া', 'রুপিয়া'), ('রুপয়িা', 'রুপিয়া'),
+        ('ſর', 'নূর'), ('ſƁল', 'নূরুল'), ('জাĨাত', 'জান্নাত'), ('Ĩাহার', 'ন্নাহার'),
+        ('ƣলƀম', 'কুলসুম'), ('ƣėুস', 'কুদ্দুস'), ('ইয়াƣব', 'ইয়াকুব'),
+        ('ƄÑল', 'শুক্কুর'), ('বÑার', 'বক্কার'), ('মÑা', 'মক্কা'),
+        ('বÔ', 'বক্স'), ('খঁা', 'খাঁ'), ('চঁাদ', 'চাঁদ'), ('আঁিখ', 'আঁখি'),
+        ('আলহাú', 'আলহাজ্ব'), ('সাēার', 'সাত্তার'), ('আēাপ', 'আত্তাপ'), ('মēাপ', 'মত্তাপ'),
+        ('পė', 'পদ্ম'), ('পĚ', 'পদ্ম'), ('হĤকার', 'খন্দকার'), ('মাĤারী', 'মান্দারী'),
+        ('ƀĤরী', 'সুন্দরী'), ('ƀিফয়া', 'সুফিয়া'), ('সুফয়িা', 'সুফিয়া'), ('আিńয়া', 'আছিয়া'),
+        ('ƀলতানা', 'সুলতানা'), ('Ɔসনা', 'হুসনা'), ('Ɔদা', 'হুদা'), ('জƆরা', 'জহুরা'), ('তƆরা', 'তহুরা'),
+        ('মাইেåট', 'মাইগ্রেট'), ('কতÎন', 'কর্তন'), ('চূড়াĢ', 'চূড়ান্ত'),
+        ('অûল', 'অঞ্চল'), ('মêল', 'মঙ্গল'), ('জাহাêীর', 'জাহাঙ্গীর')
+    ]
+    for old, new in pre_fixes:
+        text = text.replace(old, new)
+
+    char_replacements = [
+        ('ſ', 'নূ'), ('ƀ', 'সু'), ('Ɓ', 'রু'), ('ƣ', 'কু'),
+        ('ĥ', 'ন্ম'), ('Ĥ', 'ন্দ'), ('Ĩ', 'ন্ন'), ('ė', 'দ্দ'),
+        ('ś', 'শ্ব'), ('š', 'শ্ম'), ('Ō', 'ল্ল'), ('×', 'ক্ত'),
+        ('ĺ', 'ব্দ'), ('õ', 'জ্জ'), ('ú', 'জ্জ্ব'), ('ē', 'ত্ত'),
+        ('Ĕ', 'ত্র'), ('Ù', 'ক্ষ'), ('Ŧ', 'স্ক'), ('ž', 'স্ত'),
+        ('Ž', 'গু'), ('ż', 'হ্য'), ('Ů', 'স্ব'), ('ĳ', 'প্ন'),
+        ('Č', 'ভ্র'), ('ć', 'ঙ্গ'), ('ƌ', 'ন্ধ'),
+        ('Ɗ', 'ব্দ'), ('ƒ', 'ন্দ্ব'), ('Ƅ', 'শু'), ('ƃ', 'দু'),
+        ('Ɔ', 'হু'), ('Ƃ', 'রূ'), ('å', 'গ্র'), ('Ģ', 'ন্ত'),
+        ('û', 'ঞ্চ'), ('ê', 'ঙ্গ'), ('ű', 'স্ত্রী'), ('Ñ', 'ক্ক'),
+        ('Ô', 'ক্স'), ('Ŕ', 'শ্চ'), ('Ň', 'ম্ম'), ('ũ', 'স্ত'),
+        ('Ř', 'শ্র'), ('Ĵ', 'প্র'), ('ļ', 'ব্ব'), ('Œ', 'ন্ড'),
+        ('ę', 'দ্র'), ('ă', 'ড্র'), ('į', 'ন্য'), ('ŏ', 'ল্ড'),
+        ('ï', 'চ্ছ'), ('ù', 'জ্জ্ব'), ('ń', 'ম্ব'), ('‘', 'স্প'),
+        ('ƞ', 'ম্মদ'), ('Ţ', 'স্ট'), ('Ş', 'স্টা'), ('Ě', 'দ্ম'),
+        ('Ľ', 'ব্র'), ('Ĳ', 'প্প'), ('Ā', 'ট্ট'), ('ě', 'দ্ম'),
+        ('ř', 'শ্ম'), ('ņ', 'ম্র'), ('ū', 'স্ন'), ('Ť', 'স্ফ'), ('¡', 'ৎ'),
+        ('ł', 'ম্প'), ('Đ', 'ত্ন'), ('ý', 'ঞ্জ'), ('Ǝ', 'স্ত'),
+    ]
+    for old, new in char_replacements:
+        text = text.replace(old, new)
+
+    cons = r'(?:[ক-হ]|ড়|ঢ়|য়|ড়|ঢ়|য়)'
+
+    text = re.sub(rf'({cons})Î', r'র্\1', text)
+    text = re.sub(rf'({cons})Ë', r'\1্য', text)
+    text = text.replace('সরদা“', 'সর্দার')
+
+    cluster = rf'({cons}(?:্{cons})*(?:্য|্র)?)'
+    text = re.sub('ি' + cluster, r'\1ি', text)
+    text = re.sub('[Ïে]' + cluster, r'\1ে', text)
+    text = re.sub('[Ðৈ]' + cluster, r'\1ৈ', text)
+
+    text = text.replace('\u09c7\u09be', '\u09cb').replace('\u09c7\u09d7', '\u09cc')
+    text = text.replace('বকৈারী', 'বৈকারী')
+    text = text.replace('গৃহনিী', 'গৃহিণী').replace('শক্ষিক', 'শিক্ষক').replace('দনিমজুর', 'দিনমজুর')
+    text = text.replace('বকোর', 'বেকার').replace('পশ্চমি', 'পশ্চিম')
+
+    text = re.sub(r'(মোছাঃ|মোসাঃ|মোঃ|মিঃ|মিসেস|ডাঃ|আলহাজ্ব)([^\s])', r'\1 \2', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return unicodedata.normalize('NFC', text)
+
+
+# ============================================================
+# ২. সাধারণ টেক্সট (অদৃশ্য ক্যারেক্টার ছাড়া)
+# ============================================================
+def clean_val(val):
+    return str(val).strip() if val else ""
+
+
+# ============================================================
+# ৩. PDF আপলোড
+# ============================================================
+print("Ctrl চেপে ধরে একসাথে পুরুষ ও মহিলা উভয় PDF ফাইল সিলেক্ট করুন:")
+uploaded = files.upload()
+
+vote_center = input("ভোট কেন্দ্রের নাম লিখুন (যেমন: খলিলনগর সরকারি প্রাথমিক বিদ্যালয়): ")
+
+all_voters = []
+file_summary = []
+
+for pdf_path in uploaded.keys():
+    doc = fitz.open(pdf_path)
+    count_before = len(all_voters)
+
+    cover_text = bijoy_to_unicode(doc[0].get_text("text"))
+
+    if ("FEMALE" in pdf_path.upper()) or ("মহিলা" in cover_text):
+        gender = "মহিলা"
+    else:
+        gender = "পুরুষ"
+
+    ward, area_code, voter_area = "", "", ""
+
+    w_match = re.search(r'ওয়ার্ড নম্বর.*?\s+([০-৯]+)', cover_text)
+    if w_match:
+        ward = w_match.group(1).strip()
+    c_match = re.search(r'ভোটার এলাকার (?:নম্বর|কোড)\s*:?\s*([০-৯]{4})', cover_text)
+    if c_match:
+        area_code = c_match.group(1).strip()
+    a_match = re.search(r'ভোটার এলাকা\s+(.+?)\s+ভোটার এলাকার', cover_text)
+    if a_match:
+        voter_area = a_match.group(1).strip()
+
+    for page in doc:
+        raw_text = page.get_text("text")
+        if not raw_text.strip():
+            continue
+
+        if not ward:
+            wm = re.search(r'ওয়াডÎ নńর[^:]*:\s*([০-৯]+)', raw_text)
+            if wm:
+                ward = wm.group(1).strip()
+        if not area_code:
+            cm = re.search(r'Ïভাটার এলাকার Ïকাড\s*:?\s*([০-৯]{4})', raw_text)
+            if cm:
+                area_code = cm.group(1).strip()
+        if not voter_area:
+            am = re.search(r'Ïভাটার এলাকার নাম\s*:\s*(.+?)(?:\n|$)', raw_text)
+            if am:
+                voter_area = bijoy_to_unicode(am.group(1).strip())
+
+        blocks = re.split(r'\n(?=[০-৯]{3,4}\.\s*)', raw_text)
+
+        for block in blocks:
+            if any(w in block for w in ["মাইেåট", "কতÎন", "মাইগ্রেট", "কর্তন"]):
+                continue
+            if not (("নাম:" in block) and ("নং:" in block)):
+                continue
+
+            serial_m = re.search(r'^([০-৯]+)\.', block.strip())
+            name_m = re.search(r'নাম:\s*(.+)', block)
+            vno_m = re.search(r'নং:\s*([০-৯]+)', block)
+            father_m = re.search(r'(?:িপতা|পিতা):\s*(.+)', block)
+            mother_m = re.search(r'মাতা:\s*(.+)', block)
+            occ_dob_m = re.search(
+                r'(?:Ïপশা|পেশা):\s*(.*?),\s*(?:জĥ তািরখ|জন্ম তারিখ):\s*([০-৯/]+)', block
+            )
+            addr_m = re.search(r'(?:িঠকানা|ঠিকানা):\s*(.+)', block, re.DOTALL)
+
+            serial = clean_val(serial_m.group(1)) if serial_m else ""
+            name = bijoy_to_unicode(name_m.group(1).strip()) if name_m else ""
+            vno = clean_val(vno_m.group(1)) if vno_m else ""
+            father = bijoy_to_unicode(father_m.group(1).strip()) if father_m else ""
+            mother = bijoy_to_unicode(mother_m.group(1).strip()) if mother_m else ""
+            occ = bijoy_to_unicode(occ_dob_m.group(1).strip()) if occ_dob_m else ""
+            dob = clean_val(occ_dob_m.group(2)) if occ_dob_m else ""
+
+            addr_raw = addr_m.group(1).replace('\n', ' ').strip() if addr_m else ""
+            addr_raw = re.sub(r'\s*[০-৯]+\s*Ïরিজে.*$', '', addr_raw)
+            addr_raw = re.sub(r'\s+[০-৯]+$', '', addr_raw)
+            addr = bijoy_to_unicode(addr_raw)
+            addr = re.sub(r'^(?:নাই\s*,?\s*|[,.\s]+)+', '', addr).strip()
+
+            all_voters.append({
+                "ভোট কেন্দ্র": str(vote_center),
+                "লিঙ্গ": gender,
+                "ওয়ার্ড": ward,
+                "ভোটার ক্রমিক": serial,
+                "ভোটার নাম": name,
+                "ভোটার নম্বর": vno,
+                "পিতার নাম": father,
+                "মাতার নাম": mother,
+                "জন্ম তারিখ": dob,
+                "ঠিকানা": addr,
+                "পেশা": occ,
+                "ভোটার এলাকা": voter_area,
+                "ভোটার এলাকা কোড": area_code,
+            })
+
+    found = len(all_voters) - count_before
+    file_summary.append((pdf_path, gender, ward, area_code, found))
+    print(f"📄 {pdf_path} -> লিঙ্গ: {gender}, ওয়ার্ড: {ward}, এলাকা কোড: {area_code}, ভোটার: {found}")
+
+df = pd.DataFrame(all_voters, dtype=str)
+print(f"\n✅ সর্বমোট {len(df)} জন ভোটারের তথ্য পাওয়া গেছে")
+
+# ============================================================
+# ৪. যাচাই: অমিল অক্ষর ও ডুপ্লিকেট
+# ============================================================
+if len(df) > 0:
+    allowed = r'[^\u0980-\u09FF\s,./:\-()0-9]'
+    bad = df[["ভোটার নাম", "পিতার নাম", "মাতার নাম", "ঠিকানা", "পেশা"]] \
+        .apply(lambda c: c.str.contains(allowed, regex=True)).any(axis=1)
+    print(f"⚠️ সন্দেহজনক অক্ষরযুক্ত রো: {bad.sum()}")
+    if bad.sum():
+        print(df[bad][["ভোটার ক্রমিক", "ভোটার নাম", "পিতার নাম", "মাতার নাম", "ঠিকানা"]].head(20).to_string())
+
+    dup = df.duplicated(subset=["ভোটার নম্বর", "লিঙ্গ"]).sum()
+    print(f"ডুপ্লিকেট (ভোটার নম্বর+লিঙ্গ): {dup}")
+
+    # ============================================================
+    # ৫. Excel (.xlsx) ও CSV সেভ (E+11 সমস্যা ছাড়া Text ফরম্যাটে)
+    # ============================================================
+    safe_center_name = re.sub(r'[^\w\s-]', '', vote_center).strip().replace(' ', '_')
+    if not safe_center_name:
+        safe_center_name = "Merged_Vote_Center"
+
+    # (ক) Excel ফাইল: সব কলাম সরাসরি Text (@) ফরম্যাটে সেভ হবে
+    xlsx_name = f"{safe_center_name}.xlsx"
+    with pd.ExcelWriter(xlsx_name, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Voters")
+        ws = writer.sheets["Voters"]
+
+        text_cols = ["ওয়ার্ড", "ভোটার ক্রমিক", "ভোটার নম্বর", "জন্ম তারিখ", "ভোটার এলাকা কোড"]
+        for col_idx, col_name in enumerate(df.columns, start=1):
+            if col_name in text_cols:
+                for row_idx in range(2, len(df) + 2):
+                    cell = ws.cell(row=row_idx, column=col_idx)
+                    cell.value = str(cell.value) if cell.value is not None else ""
+                    cell.number_format = numbers.FORMAT_TEXT  # '@' টেক্সট ফরম্যাট
+                    cell.data_type = 's'  # String হিসেবে সংরক্ষণ
+
+    print(f"💾 Excel সেভ হয়েছে (Text ফরম্যাটে): {xlsx_name}")
+    files.download(xlsx_name)
+
+    # (খ) CSV ফাইল: Excel-এ ডাবল ক্লিক করে খুললেও যেন E+11 না দেখায়
+    csv_name = f"{safe_center_name}.csv"
+    df_csv = df.copy()
+    for col in ["ভোটার নম্বর", "ভোটার এলাকা কোড", "ভোটার ক্রমিক"]:
+        df_csv[col] = df_csv[col].apply(lambda x: f'="{x}"' if x else "")
+    df_csv.to_csv(csv_name, index=False, encoding="utf-8-sig")
+    print(f"💾 CSV সেভ হয়েছে: {csv_name}")
+    files.download(csv_name)
+
+else:
+    print("❌ কোনো ভোটারের তথ্য পাওয়া যায়নি, তাই ফাইল তৈরি হয়নি।")
+    for p in uploaded.keys():
+        print(repr(fitz.open(p)[2].get_text("text")[:600]))

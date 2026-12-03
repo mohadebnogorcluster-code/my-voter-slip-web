@@ -147,3 +147,59 @@ export interface SlipPrintConfig {
   showAddress: boolean;
   showCutGuides: boolean;
 }
+
+export type PendingUploadStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PdfFileSummary {
+  fileName: string;
+  gender: string;
+  ward: string;
+  areaCode: string;
+  voterArea: string;
+  voterCount: number;
+  migratedCount: number;
+}
+
+export interface PendingUploadVoterRow {
+  votingCenter: string;
+  gender: string;
+  ward: string;
+  voterSerial: string;
+  centerIndex: number;
+  serialNumeric: number;
+  name: string;
+  voterNo: string;
+  fatherName: string;
+  motherName: string;
+  dateOfBirth: string;
+  address: string;
+  occupation: string;
+  voterArea: string;
+  voterAreaCode: string;
+}
+
+export interface PendingUploadRecord {
+  id: string;
+  status: PendingUploadStatus;
+  division: string;
+  district: string;
+  upazila: string;
+  union: string;
+  ward: string;
+  centerName: string;
+  voterAreaCode?: string;
+  uploadedByUid: string;
+  uploaderName?: string;
+  uploaderEmail?: string;
+  uploaderPhone?: string;
+  totalVoters: number;
+  maleCount: number;
+  femaleCount: number;
+  migratedCount: number;
+  duplicateCount: number;
+  fileSummaries?: PdfFileSummary[];
+  voters: PendingUploadVoterRow[];
+  createdAt: DatabaseDateValue;
+  updatedAt: DatabaseDateValue;
+}
+

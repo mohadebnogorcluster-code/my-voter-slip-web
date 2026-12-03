@@ -16,10 +16,14 @@ import {
   MapPin,
   Save,
   ImagePlus,
+  FileUp,
+  Copy,
+  ShieldAlert,
 } from 'lucide-react';
 import { auth, handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type {
   AccessScopeLevel,
+  PendingUploadRecord,
   PollingCenter,
   SeatPlanRecord,
   SlipPrintConfig,
@@ -51,6 +55,7 @@ import {
 } from '../utils/rtdbHelpers';
 import {
   buildDeterministicCenterId,
+  exportVotersToCsvContent,
   parseSerialInteger,
   parseVoterCsvText,
   sanitizeCsvText,
@@ -62,6 +67,8 @@ import { PERMANENT_DEMO_VOTERS } from '../data/demoVoters';
 import { BdLocationSelector, normalizeGeoText, type BdLocationValue } from './BdLocationSelector';
 import { SeatPlanManager } from './SeatPlanManager';
 import { VoterSlipCard } from './VoterSlipCard';
+import { PdfVoterUploadView } from './PdfVoterUploadView';
+import { isPermissionDeniedError, RECOMMENDED_RTDB_RULES_JSON } from '../utils/rtdbRulesHelper';
 
 interface AdminConsoleViewProps {
   adminUid: string;
@@ -214,7 +221,7 @@ export function AdminConsoleView({
   onSeatPlanUpdated,
 }: AdminConsoleViewProps) {
   const [activeTab, setActiveTab] = useState<
-    'requests' | 'centers' | 'seatPlans' | 'campaignSettings'
+    'requests' | 'pendingUploads' | 'centers' | 'seatPlans' | 'campaignSettings'
   >('requests');
   const [seatPlanModalOpen, setSeatPlanModalOpen] = useState(false);
 
@@ -336,6 +343,7 @@ export function AdminConsoleView({
   const [loadingCenters, setLoadingCenters] = useState(!externalCenters);
   const [deletingCenterId, setDeletingCenterId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [downloadingCenterCsvId, setDownloadingCenterCsvId] = useState<string | null>(null);
 
   const centers = useMemo(() => {
     const source = externalCenters ?? localCenters;
@@ -344,8 +352,33 @@ export function AdminConsoleView({
     );
   }, [externalCenters, localCenters]);
 
-  // Import state (CSV primary + optional JSON fallback)
+  // Pending PDF Uploads state (`pending_uploads` RTDB node)
+  const [pendingUploads, setPendingUploads] = useState<PendingUploadRecord[]>([]);
+  const [loadingPendingUploads, setLoadingPendingUploads] = useState(true);
+  const [pendingUploadError, setPendingUploadError] = useState<string | null>(null);
+  const [pendingPermissionError, setPendingPermissionError] = useState(false);
+  const [pendingUploadSuccess, setPendingUploadSuccess] = useState<string | null>(null);
+  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
+  const [confirmRejectPendingId, setConfirmRejectPendingId] = useState<string | null>(null);
+  const [editingPendingUpload, setEditingPendingUpload] =
+    useState<PendingUploadRecord | null>(null);
+  const [pendingEditLocation, setPendingEditLocation] = useState<BdLocationValue>({
+    division: '',
+    district: '',
+    upazila: '',
+    union: '',
+    ward: '',
+    centerName: '',
+    voterAreaCode: '',
+  });
+  const [savingPendingEdit, setSavingPendingEdit] = useState(false);
+  const [pendingEditError, setPendingEditError] = useState<string | null>(null);
+  const [previewPendingId, setPreviewPendingId] = useState<string | null>(null);
+  const [mergePendingMap, setMergePendingMap] = useState<Record<string, boolean>>({});
+
+  // Import state (CSV primary + optional JSON fallback + PDF panel toggle)
   const [showImporter, setShowImporter] = useState(false);
+  const [showPdfImporter, setShowPdfImporter] = useState(false);
   const [importLocation, setImportLocation] = useState<BdLocationValue>({
     division: '',
     district: '',
@@ -363,7 +396,77 @@ export function AdminConsoleView({
   const [importFeedback, setImportFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
+    isPermissionError?: boolean;
   } | null>(null);
+  const [copiedRules, setCopiedRules] = useState(false);
+
+  // Subscribe to RTDB `pending_uploads`
+  useEffect(() => {
+    const pendingRef = ref(rtdb, 'pending_uploads');
+    const unsub = onValue(
+      pendingRef,
+      (snap) => {
+        const raw = snap.val();
+        if (!raw || typeof raw !== 'object') {
+          setPendingUploads([]);
+          setLoadingPendingUploads(false);
+          return;
+        }
+        const list: PendingUploadRecord[] = [];
+        Object.entries(raw as Record<string, unknown>).forEach(([id, val]) => {
+          if (!val || typeof val !== 'object') return;
+          const rec = val as Partial<PendingUploadRecord>;
+          list.push({
+            id,
+            status: rec.status || 'pending',
+            division: String(rec.division ?? ''),
+            district: String(rec.district ?? ''),
+            upazila: String(rec.upazila ?? ''),
+            union: String(rec.union ?? ''),
+            ward: String(rec.ward ?? ''),
+            centerName: String(rec.centerName ?? ''),
+            voterAreaCode: rec.voterAreaCode ? String(rec.voterAreaCode) : '',
+            uploadedByUid: String(rec.uploadedByUid ?? ''),
+            uploaderName: rec.uploaderName ? String(rec.uploaderName) : '',
+            uploaderEmail: rec.uploaderEmail ? String(rec.uploaderEmail) : '',
+            uploaderPhone: rec.uploaderPhone ? String(rec.uploaderPhone) : '',
+            totalVoters: Number(rec.totalVoters ?? (Array.isArray(rec.voters) ? rec.voters.length : 0)),
+            maleCount: Number(rec.maleCount ?? 0),
+            femaleCount: Number(rec.femaleCount ?? 0),
+            migratedCount: Number(rec.migratedCount ?? 0),
+            duplicateCount: Number(rec.duplicateCount ?? 0),
+            fileSummaries: Array.isArray(rec.fileSummaries) ? rec.fileSummaries : [],
+            voters: Array.isArray(rec.voters)
+              ? rec.voters
+              : rec.voters && typeof rec.voters === 'object'
+              ? Object.values(rec.voters as Record<string, ParsedVoterImportRow>)
+              : [],
+            createdAt: rec.createdAt ?? null,
+            updatedAt: rec.updatedAt ?? null,
+          });
+        });
+        list.sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
+        setPendingUploads(list);
+        setPendingPermissionError(false);
+        setLoadingPendingUploads(false);
+      },
+      (err) => {
+        const permDenied = isPermissionDeniedError(err);
+        setPendingPermissionError(permDenied);
+        setPendingUploadError(
+          permDenied
+            ? `pending_uploads পড়তে সমস্যা (${
+                err instanceof Error ? err.message : 'PERMISSION_DENIED'
+              })। Firebase Console → Realtime Database → Rules-এ নিচের নিয়মগুলো Publish করুন।`
+            : err instanceof Error
+            ? err.message
+            : 'Pending আপলোড তালিকা লোড করা যায়নি।'
+        );
+        setLoadingPendingUploads(false);
+      }
+    );
+    return () => unsub();
+  }, []);
 
   // Subscribe once to RTDB `user_requests` and `users` nodes
   useEffect(() => {
@@ -773,6 +876,423 @@ export function AdminConsoleView({
     downloadBlob(blob, 'sample-voter-list.csv');
   };
 
+  const handleDownloadPendingCsv = (item: PendingUploadRecord) => {
+    if (!item.voters || item.voters.length === 0) return;
+    const csvContent = exportVotersToCsvContent(item.voters, item.centerName);
+    const safeName =
+      normalizeGeoText(item.centerName).replace(/[^\u0980-\u09FF\w\s-]/g, '').replace(/\s+/g, '_') ||
+      item.id;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    downloadBlob(blob, `${safeName}.csv`);
+  };
+
+  const handleDownloadApprovedCenterCsv = async (center: PollingCenter) => {
+    setDownloadingCenterCsvId(center.id);
+    try {
+      let centerVoters = (allVoters ?? []).filter((v) => v.centerId === center.id);
+      if (centerVoters.length === 0) {
+        const snap = await get(ref(rtdb, `voters/${center.id}`));
+        if (snap.exists()) {
+          centerVoters = parseRtdbVotersSnapshot({ [center.id]: snap.val() });
+        }
+      }
+      if (centerVoters.length === 0) {
+        setImportFeedback({
+          type: 'error',
+          text: `"${getPollingCenterLabel(center)}" কেন্দ্রে কোনো ভোটার ডেটা পাওয়া যায়নি।`,
+        });
+        return;
+      }
+      const sorted = [...centerVoters].sort(
+        (a, b) => (a.centerIndex ?? a.serialNumeric ?? 0) - (b.centerIndex ?? b.serialNumeric ?? 0)
+      );
+      const centerLabel = getPollingCenterLabel(center);
+      const csvContent = exportVotersToCsvContent(sorted, centerLabel);
+      const safeName =
+        centerLabel.replace(/[^\u0980-\u09FF\w\s-]/g, '').replace(/\s+/g, '_') || center.id;
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      downloadBlob(blob, `${safeName}.csv`);
+    } catch (err) {
+      setImportFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? `CSV ডাউনলোড ব্যর্থ: ${err.message}`
+            : 'CSV ডাউনলোড করা যায়নি।',
+      });
+    } finally {
+      setDownloadingCenterCsvId(null);
+    }
+  };
+
+  const openEditPendingModal = (item: PendingUploadRecord) => {
+    setPendingEditError(null);
+    setEditingPendingUpload(item);
+    setPendingEditLocation({
+      division: item.division || '',
+      district: item.district || '',
+      upazila: item.upazila || '',
+      union: item.union || '',
+      ward: item.ward || '',
+      centerName: item.centerName || '',
+      voterAreaCode: item.voterAreaCode || '',
+    });
+  };
+
+  const handleSavePendingEdit = async (alsoApprove: boolean) => {
+    if (!editingPendingUpload) return;
+    setPendingEditError(null);
+
+    const division = normalizeGeoText(pendingEditLocation.division);
+    const district = normalizeGeoText(pendingEditLocation.district);
+    const upazila = normalizeGeoText(pendingEditLocation.upazila);
+    const union = normalizeGeoText(pendingEditLocation.union);
+    const ward = normalizeGeoText(pendingEditLocation.ward);
+    const centerName = normalizeGeoText(pendingEditLocation.centerName);
+    const voterAreaCode = normalizeGeoText(pendingEditLocation.voterAreaCode ?? '');
+
+    if (!division || !district || !upazila || !union || !ward || !centerName) {
+      setPendingEditError(
+        'অনুগ্রহ করে বিভাগ, জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড এবং ভোট কেন্দ্রের নাম পূরণ করুন।'
+      );
+      return;
+    }
+
+    setSavingPendingEdit(true);
+    try {
+      const updatedVoters = editingPendingUpload.voters.map((row) => ({
+        ...row,
+        votingCenter: centerName,
+        ward: row.ward || ward,
+        voterAreaCode: voterAreaCode || row.voterAreaCode,
+      }));
+
+      const updatedItem: PendingUploadRecord = {
+        ...editingPendingUpload,
+        division,
+        district,
+        upazila,
+        union,
+        ward,
+        centerName,
+        voterAreaCode,
+        voters: updatedVoters,
+        updatedAt: Date.now(),
+      };
+
+      if (alsoApprove) {
+        setEditingPendingUpload(null);
+        await handleApprovePendingUpload(updatedItem);
+        return;
+      }
+
+      await update(ref(rtdb, `pending_uploads/${editingPendingUpload.id}`), {
+        division,
+        district,
+        upazila,
+        union,
+        ward,
+        centerName,
+        voterAreaCode,
+        voters: updatedVoters,
+        updatedAt: Date.now(),
+      });
+
+      setEditingPendingUpload(null);
+      setPendingUploadSuccess(`"${centerName}" কেন্দ্রের তথ্য হালনাগাদ হয়েছে।`);
+      setTimeout(() => setPendingUploadSuccess(null), 4000);
+    } catch (err) {
+      setPendingEditError(
+        err instanceof Error ? err.message : 'তথ্য সংরক্ষণ করা যায়নি।'
+      );
+    } finally {
+      setSavingPendingEdit(false);
+    }
+  };
+
+  const handleApprovePendingUpload = async (item: PendingUploadRecord) => {
+    setPendingActionId(item.id);
+    setPendingUploadError(null);
+    setPendingPermissionError(false);
+    setPendingUploadSuccess(null);
+
+    try {
+      const cleanStr = (val: unknown, maxLen: number): string =>
+        sanitizeCsvText(val).slice(0, maxLen);
+
+      const safeDivision = cleanStr(item.division, 100);
+      const safeDistrict = cleanStr(item.district, 100);
+      const safeUpazila = cleanStr(item.upazila, 100);
+      const safeUnion = cleanStr(item.union, 120);
+      const safeWard = cleanStr(item.ward, 30);
+      const safeCenterName = cleanStr(item.centerName, 200);
+      const safeFormAreaCode = cleanStr(item.voterAreaCode, 60);
+
+      if (
+        !safeDivision ||
+        !safeDistrict ||
+        !safeUpazila ||
+        !safeUnion ||
+        !safeWard ||
+        !safeCenterName
+      ) {
+        throw new Error(
+          'অনুমোদনের আগে বিভাগ, জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড এবং ভোট কেন্দ্রের নাম Edit করে পূরণ করুন।'
+        );
+      }
+
+      if (!item.voters || item.voters.length === 0) {
+        throw new Error('এই পেন্ডিং আপলোডে কোনো ভোটার ডেটা নেই।');
+      }
+
+      const centerId = buildDeterministicCenterId(
+        safeDivision,
+        safeDistrict,
+        safeUpazila,
+        safeUnion,
+        safeWard,
+        safeCenterName
+      );
+
+      const nowTimestamp = Date.now();
+      let existingData: Record<string, unknown> | null = null;
+      try {
+        const existingCenterSnap = await get(ref(rtdb, `settings/centers/${centerId}`));
+        existingData = existingCenterSnap.val() as Record<string, unknown> | null;
+      } catch {
+        // Fallback when pre-read of single center fails; rely on loaded centers metadata
+      }
+      const matchedExistingCenter = centers.find((c) => c.id === centerId);
+
+      // Determine whether to merge with existing center voters (e.g. male uploaded earlier, female now)
+      const explicitMerge = mergePendingMap[item.id];
+      const autoMergeDisjointGender =
+        Boolean(matchedExistingCenter) &&
+        ((matchedExistingCenter!.maleCount > 0 &&
+          matchedExistingCenter!.femaleCount === 0 &&
+          item.femaleCount > 0 &&
+          item.maleCount === 0) ||
+          (matchedExistingCenter!.femaleCount > 0 &&
+            matchedExistingCenter!.maleCount === 0 &&
+            item.maleCount > 0 &&
+            item.femaleCount === 0));
+      const shouldMerge =
+        explicitMerge !== undefined ? explicitMerge : autoMergeDisjointGender;
+
+      type CombinedRow = {
+        voterSerial: string;
+        serialNo: string;
+        serialNumeric: number;
+        ward: string;
+        name: string;
+        voterNo: string;
+        fatherName: string;
+        motherName: string;
+        gender: string;
+        dateOfBirth: string;
+        address: string;
+        occupation: string;
+        voterArea: string;
+        voterAreaCode: string;
+        createdAt: unknown;
+      };
+
+      const combinedRows: CombinedRow[] = [];
+
+      if (shouldMerge) {
+        const existingVotersSnap = await get(ref(rtdb, `voters/${centerId}`));
+        const existingParsed = existingVotersSnap.exists()
+          ? parseRtdbVotersSnapshot({ [centerId]: existingVotersSnap.val() })
+          : [];
+        const incomingKeys = new Set(
+          item.voters.map(
+            (r) =>
+              `${cleanStr(r.gender, 40)}|${cleanStr(r.voterSerial, 40)}|${cleanStr(
+                r.voterNo,
+                80
+              )}`
+          )
+        );
+        for (const ev of existingParsed) {
+          const k = `${cleanStr(ev.gender, 40)}|${cleanStr(
+            ev.voterSerial || ev.serialNo,
+            40
+          )}|${cleanStr(ev.voterNo, 80)}`;
+          if (incomingKeys.has(k)) continue;
+          combinedRows.push({
+            voterSerial: cleanStr(ev.voterSerial || ev.serialNo, 40),
+            serialNo: cleanStr(ev.serialNo || ev.voterSerial, 40),
+            serialNumeric: ev.serialNumeric ?? 0,
+            ward: cleanStr(ev.ward, 30) || safeWard,
+            name: cleanStr(ev.name, 200),
+            voterNo: cleanStr(ev.voterNo, 80),
+            fatherName: cleanStr(ev.fatherName, 200),
+            motherName: cleanStr(ev.motherName, 200),
+            gender: cleanStr(ev.gender, 40),
+            dateOfBirth: cleanStr(ev.dateOfBirth, 60),
+            address: cleanStr(ev.address, 300),
+            occupation: cleanStr(ev.occupation, 120),
+            voterArea: cleanStr(ev.voterArea, 180),
+            voterAreaCode: cleanStr(ev.voterAreaCode, 60) || safeFormAreaCode,
+            createdAt: ev.createdAt || nowTimestamp,
+          });
+        }
+      }
+
+      item.voters.forEach((row, idx) => {
+        const rawVoterSerial = cleanStr(row.voterSerial, 40);
+        const serialNum = parseSerialInteger(rawVoterSerial, idx + 1);
+        combinedRows.push({
+          voterSerial: rawVoterSerial,
+          serialNo: rawVoterSerial || String(idx + 1),
+          serialNumeric: serialNum,
+          ward: cleanStr(row.ward, 30) || safeWard,
+          name: cleanStr(row.name, 200),
+          voterNo: cleanStr(row.voterNo, 80),
+          fatherName: cleanStr(row.fatherName, 200),
+          motherName: cleanStr(row.motherName, 200),
+          gender: cleanStr(row.gender, 40),
+          dateOfBirth: cleanStr(row.dateOfBirth, 60),
+          address: cleanStr(row.address, 300),
+          occupation: cleanStr(row.occupation, 120),
+          voterArea: cleanStr(row.voterArea, 180),
+          voterAreaCode: cleanStr(row.voterAreaCode, 60) || safeFormAreaCode,
+          createdAt: nowTimestamp,
+        });
+      });
+
+      let maleCount = 0;
+      let femaleCount = 0;
+      const votersMap: Record<string, Record<string, unknown>> = {};
+
+      combinedRows.forEach((row, idx) => {
+        const centerIndex = idx + 1;
+        const gLower = row.gender.toLowerCase();
+        if (
+          gLower.includes('female') ||
+          row.gender.includes('মহিলা') ||
+          row.gender.includes('নারী')
+        ) {
+          femaleCount += 1;
+        } else if (gLower.includes('male') || row.gender.includes('পুরুষ')) {
+          maleCount += 1;
+        }
+
+        const voterDoc: Record<string, unknown> = {
+          centerId,
+          division: safeDivision,
+          district: safeDistrict,
+          upazila: safeUpazila,
+          union: safeUnion,
+          ward: row.ward || safeWard,
+          centerName: safeCenterName,
+          votingCenter: safeCenterName,
+          voterSerial: row.voterSerial,
+          centerIndex,
+          serialNo: row.serialNo || String(centerIndex),
+          serialNumeric: row.serialNumeric || centerIndex,
+          name: row.name,
+          voterNo: row.voterNo,
+          fatherName: row.fatherName,
+          motherName: row.motherName,
+          gender: row.gender,
+          dateOfBirth: row.dateOfBirth,
+          address: row.address,
+          occupation: row.occupation,
+          createdAt: row.createdAt,
+        };
+
+        if (row.voterArea) voterDoc.voterArea = row.voterArea;
+        if (row.voterAreaCode) voterDoc.voterAreaCode = row.voterAreaCode;
+
+        const voterKey = `v_${String(centerIndex).padStart(5, '0')}`;
+        votersMap[voterKey] = voterDoc;
+      });
+
+      const createdAt =
+        existingData && existingData.createdAt ? existingData.createdAt : nowTimestamp;
+
+      const centerPayload: Record<string, unknown> = {
+        division: safeDivision,
+        district: safeDistrict,
+        upazila: safeUpazila,
+        union: safeUnion,
+        ward: safeWard,
+        centerName: safeCenterName,
+        votingCenter: safeCenterName,
+        totalVoters: combinedRows.length,
+        maleCount,
+        femaleCount,
+        uploadedByUid: item.uploadedByUid || auth.currentUser?.uid || adminUid,
+        createdAt,
+        updatedAt: nowTimestamp,
+      };
+      if (safeFormAreaCode) {
+        centerPayload.voterAreaCode = safeFormAreaCode;
+      }
+
+      try {
+        await set(ref(rtdb, `settings/centers/${centerId}`), centerPayload);
+      } catch (err1) {
+        const msg = err1 instanceof Error ? err1.message : String(err1);
+        throw new Error(`settings/centers/${centerId} — ${msg}`);
+      }
+
+      try {
+        await set(ref(rtdb, `voters/${centerId}`), votersMap);
+      } catch (err2) {
+        const msg = err2 instanceof Error ? err2.message : String(err2);
+        throw new Error(`voters/${centerId} — ${msg}`);
+      }
+
+      try {
+        await remove(ref(rtdb, `pending_uploads/${item.id}`));
+      } catch (err3) {
+        const msg = err3 instanceof Error ? err3.message : String(err3);
+        throw new Error(`pending_uploads/${item.id} — ${msg}`);
+      }
+
+      await refreshCenters();
+      setPendingUploadSuccess(
+        `"${safeCenterName}" কেন্দ্রের ${formatBnNumber(
+          combinedRows.length
+        )} জন ভোটার অনুমোদিত হয়ে মূল ডাটাবেসে যুক্ত হয়েছে এবং ভোটার স্লিপ সার্চের জন্য সক্রিয় হয়েছে।`
+      );
+      setTimeout(() => setPendingUploadSuccess(null), 5000);
+    } catch (err) {
+      const permDenied = isPermissionDeniedError(err);
+      setPendingPermissionError(permDenied);
+      setPendingUploadError(
+        permDenied
+          ? `অনুমোদন ব্যর্থ হয়েছে (${
+              err instanceof Error ? err.message : 'PERMISSION_DENIED'
+            })। Firebase Console → Realtime Database → Rules-এ নিচের নিয়মগুলো Publish করুন।`
+          : err instanceof Error
+          ? `অনুমোদন ব্যর্থ হয়েছে: ${err.message}`
+          : 'পেন্ডিং আপলোড অনুমোদন করা যায়নি।'
+      );
+    } finally {
+      setPendingActionId(null);
+    }
+  };
+
+  const handleRejectPendingUpload = async (uploadId: string) => {
+    setPendingActionId(uploadId);
+    setPendingUploadError(null);
+    try {
+      await remove(ref(rtdb, `pending_uploads/${uploadId}`));
+      setConfirmRejectPendingId(null);
+      setPendingUploadSuccess('পেন্ডিং আপলোড তালিকা থেকে মুছে ফেলা হয়েছে।');
+      setTimeout(() => setPendingUploadSuccess(null), 3500);
+    } catch (err) {
+      setPendingUploadError(
+        err instanceof Error ? err.message : 'পেন্ডিং আপলোড মুছে ফেলা যায়নি।'
+      );
+    } finally {
+      setPendingActionId(null);
+    }
+  };
+
   const handleImportCenter = async (e: React.FormEvent) => {
     e.preventDefault();
     setImportFeedback(null);
@@ -931,8 +1451,13 @@ export function AdminConsoleView({
         votersMap[voterKey] = voterDoc;
       });
 
-      const existingCenterSnap = await get(ref(rtdb, `settings/centers/${centerId}`));
-      const existingData = existingCenterSnap.val() as Record<string, unknown> | null;
+      let existingData: Record<string, unknown> | null = null;
+      try {
+        const existingCenterSnap = await get(ref(rtdb, `settings/centers/${centerId}`));
+        existingData = existingCenterSnap.val() as Record<string, unknown> | null;
+      } catch {
+        // Fallback when pre-read fails
+      }
       const createdAt =
         existingData && existingData.createdAt ? existingData.createdAt : nowTimestamp;
 
@@ -955,10 +1480,19 @@ export function AdminConsoleView({
         centerPayload.voterAreaCode = safeFormAreaCode;
       }
 
-      await Promise.all([
-        set(ref(rtdb, `settings/centers/${centerId}`), centerPayload),
-        set(ref(rtdb, `voters/${centerId}`), votersMap),
-      ]);
+      try {
+        await set(ref(rtdb, `settings/centers/${centerId}`), centerPayload);
+      } catch (err1) {
+        const msg = err1 instanceof Error ? err1.message : String(err1);
+        throw new Error(`settings/centers/${centerId} — ${msg}`);
+      }
+
+      try {
+        await set(ref(rtdb, `voters/${centerId}`), votersMap);
+      } catch (err2) {
+        const msg = err2 instanceof Error ? err2.message : String(err2);
+        throw new Error(`voters/${centerId} — ${msg}`);
+      }
 
       const voterCountSaved = Object.keys(votersMap).length;
       setImportFeedback({
@@ -978,13 +1512,17 @@ export function AdminConsoleView({
       await refreshCenters();
     } catch (err) {
       console.error('CSV/Center upload failed:', err);
+      const permDenied = isPermissionDeniedError(err);
       const message =
         err instanceof Error
           ? err.message
           : 'ভোটকেন্দ্র ও ভোটার তালিকা আপলোড করা যায়নি।';
       setImportFeedback({
         type: 'error',
-        text: `আপলোড ব্যর্থ হয়েছে: ${message}`,
+        isPermissionError: permDenied,
+        text: permDenied
+          ? `আপলোড ব্যর্থ হয়েছে (${message})। Firebase Console → Realtime Database → Rules-এ নিচের নিয়মগুলো Publish করুন।`
+          : `আপলোড ব্যর্থ হয়েছে: ${message}`,
       });
     } finally {
       setImporting(false);
@@ -1046,6 +1584,17 @@ export function AdminConsoleView({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('pendingUploads')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'pendingUploads'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Pending Approvals ({formatBnNumber(pendingUploads.length)})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('centers')}
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'centers'
@@ -1080,7 +1629,320 @@ export function AdminConsoleView({
         </div>
       </div>
 
-      {activeTab === 'requests' ? (
+      {activeTab === 'pendingUploads' ? (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Pending Approvals — ইউজারদের জমাকৃত PDF ভোটার তালিকা
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                এলাকা বা ভোটকেন্দ্রের নাম প্রয়োজন হলে Edit করুন, CSV ডাউনলোড করে যাচাই করুন এবং Approve বাটনে ক্লিক করে মূল ডাটাবেসে যুক্ত করুন।
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-900">
+              মোট পেন্ডিং: {formatBnNumber(pendingUploads.length)}টি কেন্দ্র
+            </span>
+          </div>
+
+          {pendingUploadError && (
+            <div className="mx-4 mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span>{pendingUploadError}</span>
+              </div>
+
+              {pendingPermissionError && (
+                <div className="bg-white border border-red-200 rounded-lg p-3 space-y-2 text-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                      <ShieldAlert className="w-4 h-4 text-red-600" />
+                      Firebase Realtime Database Rules সমাধান (Firebase Console → Realtime Database → Rules)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(RECOMMENDED_RTDB_RULES_JSON);
+                        setCopiedRules(true);
+                        setTimeout(() => setCopiedRules(false), 3000);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {copiedRules ? 'কপি হয়েছে!' : 'Rules কপি করুন'}
+                    </button>
+                  </div>
+                  <pre className="p-2.5 bg-slate-900 text-slate-100 rounded-md text-[11px] font-mono overflow-x-auto max-h-48">
+                    {RECOMMENDED_RTDB_RULES_JSON}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+
+          {pendingUploadSuccess && (
+            <div className="mx-4 mt-4 flex items-start gap-2.5 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-950">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+              <span>{pendingUploadSuccess}</span>
+            </div>
+          )}
+
+          {loadingPendingUploads ? (
+            <div className="p-12 flex items-center justify-center gap-2 text-sm text-slate-500">
+              <Loader2 className="w-5 h-5 animate-spin text-emerald-700" />
+              পেন্ডিং তালিকা লোড হচ্ছে...
+            </div>
+          ) : pendingUploads.length === 0 ? (
+            <div className="p-12 text-center text-sm text-slate-500">
+              বর্তমানে অনুমোদনের জন্য কোনো পেন্ডিং PDF আপলোড নেই।
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                    <th className="py-2.5 px-4">ভোট কেন্দ্র ও আপলোডকারী</th>
+                    <th className="py-2.5 px-3">বিভাগ / জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড</th>
+                    <th className="py-2.5 px-3 text-right">ভোটার সংখ্যা</th>
+                    <th className="py-2.5 px-3">তারিখ</th>
+                    <th className="py-2.5 px-4 text-right">পদক্ষেপ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-xs">
+                  {pendingUploads.map((item) => {
+                    const targetCenterId =
+                      item.division &&
+                      item.district &&
+                      item.upazila &&
+                      item.union &&
+                      item.ward &&
+                      item.centerName
+                        ? buildDeterministicCenterId(
+                            item.division,
+                            item.district,
+                            item.upazila,
+                            item.union,
+                            item.ward,
+                            item.centerName
+                          )
+                        : '';
+                    const existingMatchedCenter = targetCenterId
+                      ? centers.find((c) => c.id === targetCenterId)
+                      : undefined;
+                    const autoMergeChecked =
+                      Boolean(existingMatchedCenter) &&
+                      ((existingMatchedCenter!.maleCount > 0 &&
+                        existingMatchedCenter!.femaleCount === 0 &&
+                        item.femaleCount > 0 &&
+                        item.maleCount === 0) ||
+                        (existingMatchedCenter!.femaleCount > 0 &&
+                          existingMatchedCenter!.maleCount === 0 &&
+                          item.maleCount > 0 &&
+                          item.femaleCount === 0));
+                    const isMergeEnabled =
+                      mergePendingMap[item.id] !== undefined
+                        ? mergePendingMap[item.id]
+                        : autoMergeChecked;
+                    const isPreviewOpen = previewPendingId === item.id;
+
+                    return (
+                      <React.Fragment key={item.id}>
+                        <tr className="hover:bg-slate-50">
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-slate-900">
+                              {item.centerName || 'নামহীন কেন্দ্র'}
+                            </div>
+                            {item.voterAreaCode && (
+                              <div className="text-[11px] font-mono text-slate-500">
+                                এলাকা কোড: {item.voterAreaCode}
+                              </div>
+                            )}
+                            <div className="text-[11px] text-slate-600 mt-1">
+                              আপলোডকারী:{' '}
+                              {item.uploaderName || item.uploaderEmail || item.uploadedByUid}
+                              {item.uploaderPhone ? ` (${item.uploaderPhone})` : ''}
+                            </div>
+                            {existingMatchedCenter && (
+                              <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={isMergeEnabled}
+                                  onChange={(e) =>
+                                    setMergePendingMap((prev) => ({
+                                      ...prev,
+                                      [item.id]: e.target.checked,
+                                    }))
+                                  }
+                                  className="rounded border-emerald-400 text-emerald-700"
+                                />
+                                বিদ্যমান কেন্দ্রের সাথে যোগ করুন (Merge · পূর্বের{' '}
+                                {formatBnNumber(existingMatchedCenter.totalVoters)} জন)
+                              </label>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-slate-700">
+                            <div className="font-medium">
+                              {item.union}, ওয়ার্ড {item.ward || '—'}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {[item.upazila, item.district, item.division]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums">
+                            <div className="font-semibold text-slate-900">
+                              মোট {formatBnNumber(item.totalVoters)}
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              পুরুষ {formatBnNumber(item.maleCount)} · মহিলা{' '}
+                              {formatBnNumber(item.femaleCount)}
+                            </div>
+                            {item.migratedCount > 0 && (
+                              <div className="text-[10px] text-amber-800">
+                                মাইগ্রেট/কর্তন: {formatBnNumber(item.migratedCount)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap">
+                            {formatIsoDateShort(item.createdAt)}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewPendingId((cur) =>
+                                    cur === item.id ? null : item.id
+                                  )
+                                }
+                                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
+                              >
+                                {isPreviewOpen ? 'প্রিভিউ বন্ধ' : 'প্রিভিউ'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditPendingModal(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadPendingCsv(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer"
+                              >
+                                <Download className="w-3 h-3" />
+                                CSV
+                              </button>
+                              <button
+                                type="button"
+                                disabled={pendingActionId === item.id}
+                                onClick={() => handleApprovePendingUpload(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                {pendingActionId === item.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="w-3 h-3" />
+                                )}
+                                Approve
+                              </button>
+                              {confirmRejectPendingId === item.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={pendingActionId === item.id}
+                                    onClick={() => handleRejectPendingUpload(item.id)}
+                                    className="px-2 py-1 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    নিশ্চিত মুছুন
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRejectPendingId(null)}
+                                    className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    বাতিল
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRejectPendingId(item.id)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  বাতিল
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {isPreviewOpen && (
+                          <tr className="bg-slate-50/70">
+                            <td colSpan={5} className="p-4">
+                              <div className="text-[11px] font-semibold text-slate-700 mb-2">
+                                প্রথম ১৫ জন ভোটারের প্রিভিউ (মোট {formatBnNumber(item.voters.length)} জন)
+                              </div>
+                              <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
+                                <table className="w-full text-left border-collapse text-[11px] whitespace-nowrap">
+                                  <thead>
+                                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                                      <th className="py-1.5 px-2.5">লিঙ্গ</th>
+                                      <th className="py-1.5 px-2.5">ক্রমিক</th>
+                                      <th className="py-1.5 px-2.5">ভোটার নাম</th>
+                                      <th className="py-1.5 px-2.5">ভোটার নম্বর</th>
+                                      <th className="py-1.5 px-2.5">পিতার নাম</th>
+                                      <th className="py-1.5 px-2.5">মাতার নাম</th>
+                                      <th className="py-1.5 px-2.5">জন্ম তারিখ</th>
+                                      <th className="py-1.5 px-2.5">ঠিকানা</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {item.voters.slice(0, 15).map((v, idx) => (
+                                      <tr
+                                        key={idx}
+                                        className={
+                                          v.name === 'মাইগ্রেট/কর্তন' ? 'bg-amber-50/60' : ''
+                                        }
+                                      >
+                                        <td className="py-1.5 px-2.5">{v.gender}</td>
+                                        <td className="py-1.5 px-2.5 font-mono">
+                                          {v.voterSerial}
+                                        </td>
+                                        <td className="py-1.5 px-2.5 font-medium text-slate-900">
+                                          {v.name}
+                                        </td>
+                                        <td className="py-1.5 px-2.5 font-mono">
+                                          {v.voterNo || '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2.5">{v.fatherName || '—'}</td>
+                                        <td className="py-1.5 px-2.5">{v.motherName || '—'}</td>
+                                        <td className="py-1.5 px-2.5 font-mono">
+                                          {v.dateOfBirth || '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2.5 max-w-[220px] truncate">
+                                          {v.address || '—'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : activeTab === 'requests' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[220px] max-w-md">
@@ -1545,16 +2407,40 @@ export function AdminConsoleView({
         />
       ) : (
         <div className="space-y-4">
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowImporter((s) => !s)}
+              onClick={() => {
+                setShowPdfImporter((s) => !s);
+                setShowImporter(false);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              {showPdfImporter ? 'PDF আপলোড প্যানেল বন্ধ করুন' : 'PDF থেকে ভোটার তালিকা আপলোড'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowImporter((s) => !s);
+                setShowPdfImporter(false);
+              }}
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               {showImporter ? 'CSV আপলোড প্যানেল বন্ধ করুন' : 'নতুন কেন্দ্রের CSV আপলোড করুন'}
             </button>
           </div>
+
+          {showPdfImporter && auth.currentUser && (
+            <PdfVoterUploadView
+              user={auth.currentUser}
+              userRequest={null}
+              isAdmin={true}
+              centersList={centers}
+              onSavedDirectToDatabase={refreshCenters}
+            />
+          )}
 
           {showImporter && (
             <form
@@ -1599,14 +2485,42 @@ export function AdminConsoleView({
 
               {importFeedback && (
                 <div
-                  className={`flex items-start gap-2 p-3 rounded-lg border text-xs ${
+                  className={`p-3 rounded-lg border text-xs space-y-3 ${
                     importFeedback.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                       : 'bg-red-50 border-red-200 text-red-900'
                   }`}
                 >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{importFeedback.text}</span>
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{importFeedback.text}</span>
+                  </div>
+
+                  {importFeedback.isPermissionError && (
+                    <div className="bg-white border border-red-200 rounded-lg p-3 space-y-2 text-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                          <ShieldAlert className="w-4 h-4 text-red-600" />
+                          Firebase Realtime Database Rules সমাধান (Firebase Console → Realtime Database → Rules)
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(RECOMMENDED_RTDB_RULES_JSON);
+                            setCopiedRules(true);
+                            setTimeout(() => setCopiedRules(false), 3000);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          {copiedRules ? 'কপি হয়েছে!' : 'Rules কপি করুন'}
+                        </button>
+                      </div>
+                      <pre className="p-2.5 bg-slate-900 text-slate-100 rounded-md text-[11px] font-mono overflow-x-auto max-h-48">
+                        {RECOMMENDED_RTDB_RULES_JSON}
+                      </pre>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1783,14 +2697,29 @@ export function AdminConsoleView({
                               </button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(c.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              মুছুন
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={downloadingCenterCsvId === c.id}
+                                onClick={() => handleDownloadApprovedCenterCsv(c)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                              >
+                                {downloadingCenterCsvId === c.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="w-3.5 h-3.5" />
+                                )}
+                                CSV
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(c.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                মুছুন
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -1971,6 +2900,80 @@ export function AdminConsoleView({
                   {savingEdit ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ ও অনুমোদন দিন'}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingPendingUpload && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                  পেন্ডিং আপলোডের এলাকা ও ভোটকেন্দ্র সংশোধন
+                </h2>
+                <p className="text-xs text-slate-500">
+                  বিভাগ, জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড এবং ভোট কেন্দ্রের নাম Edit করে সংরক্ষণ বা Approve করুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPendingUpload(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {pendingEditError && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{pendingEditError}</span>
+                </div>
+              )}
+
+              <BdLocationSelector
+                value={pendingEditLocation}
+                onChange={setPendingEditLocation}
+                requireCenterName={true}
+                showAreaCode={true}
+                enableDynamicCenterSuggestions={true}
+                preloadedCenters={centers}
+              />
+            </div>
+
+            <div className="px-5 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={savingPendingEdit}
+                onClick={() => setEditingPendingUpload(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={savingPendingEdit}
+                onClick={() => handleSavePendingEdit(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+              >
+                {savingPendingEdit ? 'সংরক্ষণ হচ্ছে...' : 'তথ্য সংরক্ষণ করুন'}
+              </button>
+              <button
+                type="button"
+                disabled={savingPendingEdit}
+                onClick={() => handleSavePendingEdit(true)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                {savingPendingEdit ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ ও Approve করুন'}
+              </button>
             </div>
           </div>
         </div>

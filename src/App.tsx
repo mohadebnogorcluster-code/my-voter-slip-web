@@ -46,8 +46,9 @@ import { AdminConsoleView } from './components/AdminConsoleView';
 import { SeatPlanManager } from './components/SeatPlanManager';
 import { DeveloperFooter, SITE_LOGO_SRC } from './components/DeveloperFooter';
 import { ShareColorSlipModal } from './components/ShareColorSlipModal';
+import { PdfVoterUploadView } from './components/PdfVoterUploadView';
 
-type ActiveView = 'search' | 'print' | 'seat-plan' | 'settings' | 'admin';
+type ActiveView = 'search' | 'print' | 'seat-plan' | 'pdf-upload' | 'settings' | 'admin';
 
 function PortalShell() {
   const [user, setUser] = useState<User | null>(null);
@@ -132,6 +133,28 @@ function PortalShell() {
             });
           } catch {
             // Rules may restrict writes; Super Admin email remains active
+          }
+        }
+        if (isBootstrappedSuperAdmin) {
+          try {
+            const uRef = ref(rtdb, `users/${user!.uid}`);
+            const uSnap = await get(uRef);
+            const uVal = uSnap.val() as Record<string, unknown> | null;
+            if (!uVal || uVal.role !== 'admin' || uVal.status !== 'approved') {
+              await set(uRef, {
+                ...(uVal ?? {}),
+                userId: user!.uid,
+                uid: user!.uid,
+                email: user!.email ?? SUPER_ADMIN_EMAIL,
+                emailLower: (user!.email ?? SUPER_ADMIN_EMAIL).trim().toLowerCase(),
+                role: 'admin',
+                status: 'approved',
+                updatedAt: Date.now(),
+                createdAt: (uVal && uVal.createdAt) || Date.now(),
+              });
+            }
+          } catch {
+            // Rules may restrict direct role writes; ignore safely
           }
         }
       } catch {
@@ -473,6 +496,7 @@ function PortalShell() {
       }`,
     },
     { id: 'seat-plan', label: 'আসন বিন্যাস' },
+    { id: 'pdf-upload', label: 'PDF আপলোড' },
     { id: 'settings', label: 'স্লিপ প্রোফাইল' },
   ];
   if (isAdmin) {
@@ -629,6 +653,15 @@ function PortalShell() {
             onOpenModal={() => setSeatPlanModalOpen(true)}
             onCloseModal={() => setSeatPlanModalOpen(false)}
             onSeatPlanUpdated={handleSeatPlanUpdated}
+          />
+        )}
+
+        {activeView === 'pdf-upload' && (
+          <PdfVoterUploadView
+            user={user}
+            userRequest={userRequest}
+            isAdmin={isAdmin}
+            centersList={centersList}
           />
         )}
 

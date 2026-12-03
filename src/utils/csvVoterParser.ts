@@ -218,6 +218,11 @@ export function parseCsvMatrix(text: string): string[][] {
   return rows;
 }
 
+function unwrapExcelFormulaText(val: string): string {
+  const m = val.match(/^="(.*)"$/);
+  return m ? m[1] : val;
+}
+
 export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
   const matrix = parseCsvMatrix(csvText);
   if (matrix.length < 2) {
@@ -244,7 +249,7 @@ export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
     const record: Record<string, string> = {};
     columnMap.forEach((field, idx) => {
       if (field && cells[idx] !== undefined) {
-        record[field] = sanitizeCsvText(cells[idx]);
+        record[field] = sanitizeCsvText(unwrapExcelFormulaText(cells[idx]));
       }
     });
 
@@ -283,7 +288,96 @@ export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
   return results;
 }
 
+export const VOTER_CSV_HEADERS = [
+  'ভোট কেন্দ্র',
+  'লিঙ্গ',
+  'ওয়ার্ড',
+  'ভোটার ক্রমিক',
+  'ভোটার নাম',
+  'ভোটার নম্বর',
+  'পিতার নাম',
+  'মাতার নাম',
+  'জন্ম তারিখ',
+  'ঠিকানা',
+  'পেশা',
+  'ভোটার এলাকা',
+  'ভোটার এলাকা কোড',
+] as const;
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replaceAll('"', '""')}"`;
+  }
+  return value;
+}
+
+function formatExcelProtectedCsvValue(raw: string): string {
+  const cleaned = sanitizeCsvText(raw);
+  if (!cleaned) return '';
+  return `="${cleaned}"`;
+}
+
+export interface VoterCsvExportSource {
+  votingCenter?: string;
+  centerName?: string;
+  gender?: string;
+  ward?: string;
+  voterSerial?: string;
+  serialNo?: string;
+  name?: string;
+  voterNo?: string;
+  fatherName?: string;
+  motherName?: string;
+  dateOfBirth?: string;
+  address?: string;
+  occupation?: string;
+  voterArea?: string;
+  voterAreaCode?: string;
+}
+
+/**
+ * Generates a UTF-8 BOM CSV with the exact 13 Bangla columns and wraps
+ * "ভোটার নম্বর", "ভোটার এলাকা কোড", and "ভোটার ক্রমিক" as ="value"
+ * so Excel never converts long IDs to E+11 scientific notation or drops leading zeros.
+ */
+export function exportVotersToCsvContent(
+  rows: VoterCsvExportSource[],
+  overrideCenterName?: string
+): string {
+  const lines: string[] = [VOTER_CSV_HEADERS.map(escapeCsvCell).join(',')];
+
+  for (const row of rows) {
+    const centerLabel = sanitizeCsvText(
+      overrideCenterName || row.votingCenter || row.centerName || ''
+    );
+    const serialRaw = sanitizeCsvText(row.voterSerial || row.serialNo || '');
+    const voterNoRaw = sanitizeCsvText(row.voterNo || '');
+    const areaCodeRaw = sanitizeCsvText(row.voterAreaCode || '');
+
+    const cols = [
+      centerLabel,
+      sanitizeCsvText(row.gender || ''),
+      sanitizeCsvText(row.ward || ''),
+      formatExcelProtectedCsvValue(serialRaw),
+      sanitizeCsvText(row.name || ''),
+      formatExcelProtectedCsvValue(voterNoRaw),
+      sanitizeCsvText(row.fatherName || ''),
+      sanitizeCsvText(row.motherName || ''),
+      sanitizeCsvText(row.dateOfBirth || ''),
+      sanitizeCsvText(row.address || ''),
+      sanitizeCsvText(row.occupation || ''),
+      sanitizeCsvText(row.voterArea || ''),
+      formatExcelProtectedCsvValue(areaCodeRaw),
+    ];
+
+    lines.push(cols.map(escapeCsvCell).join(','));
+  }
+
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
 export const SAMPLE_VOTER_CSV_CONTENT =
-  '\uFEFFভোট কেন্দ্র,লিঙ্গ,ওয়ার্ড,ভোটার ক্রমিক,ভোটার নাম,ভোটার নম্বর,পিতার নাম,মাতার নাম,জন্ম তারিখ,ঠিকানা,পেশা,ভোটার এলাকা,ভোটার এলাকা কোড\n' +
-  'আগরদাঁড়ি সরকারি প্রাথমিক বিদ্যালয়,পুরুষ,০৪,০০১,মোঃ রহিম মিয়া,8765432100001,মোঃ করিম উদ্দিন,মোছাঃ আমেনা বেগম,01/01/1985,পূর্ব পাড়া,কৃষি,পূর্ব পাড়া,০৪৫৬\n' +
-  'আগরদাঁড়ি সরকারি প্রাথমিক বিদ্যালয়,মহিলা,০৪,০০২,মোছাঃ খাদিজা খাতুন,8765432100002,মোঃ জব্বার আলী,মোছাঃ রোকেয়া বেগম,12/05/1990,মধ্য পাড়া,গৃহিণী,মধ্য পাড়া,০৪৫৬\n';
+  '\uFEFFভোট কেন্দ্র,লিঙ্গ,ওয়ার্ড,ভোটার ক্রমিক,ভোটার নাম,ভোটার নম্বর,পিতার নাম,মাতার নাম,জন্ম তারিখ,ঠিকানা,পেশা,ভোটার এলাকা,ভোটার এলাকা কোড\n' +
+  'আগরদাঁড়ি সরকারি প্রাথমিক বিদ্যালয়,পুরুষ,০৪,="০০১",মোঃ রহিম মিয়া,="8765432100001",মোঃ করিম উদ্দিন,মোছাঃ আমেনা বেগম,01/01/1985,পূর্ব পাড়া,কৃষি,পূর্ব পাড়া,="০৪৫৬"\n' +
+  'আগরদাঁড়ি সরকারি প্রাথমিক বিদ্যালয়,মহিলা,০৪,="০০২",মোছাঃ খাদিজা খাতুন,="8765432100002",মোঃ জব্বার আলী,মোছাঃ রোকেয়া বেগম,12/05/1990,মধ্য পাড়া,গৃহিণী,মধ্য পাড়া,="০৪৫৬"\n';
+
