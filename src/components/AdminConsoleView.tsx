@@ -857,6 +857,16 @@ export function AdminConsoleView({
       const rows = parseVoterCsvText(text);
       setCsvFileName(file.name);
       setParsedCsvRows(rows);
+      const csvWard = rows.map((r) => sanitizeCsvText(r.ward)).find(Boolean) || '';
+      const csvAreaCode =
+        rows.map((r) => sanitizeCsvText(r.voterAreaCode)).find(Boolean) || '';
+      if (csvWard || csvAreaCode) {
+        setImportLocation((prev) => ({
+          ...prev,
+          ward: prev.ward.trim() || csvWard,
+          voterAreaCode: prev.voterAreaCode?.trim() || csvAreaCode,
+        }));
+      }
     } catch (err) {
       setCsvFileName(file.name);
       setParsedCsvRows([]);
@@ -1227,8 +1237,11 @@ export function AdminConsoleView({
         createdAt,
         updatedAt: nowTimestamp,
       };
-      if (safeFormAreaCode) {
-        centerPayload.voterAreaCode = safeFormAreaCode;
+      const pendingFirstAreaCode =
+        combinedRows.map((r) => cleanStr(r.voterAreaCode, 60)).find(Boolean) || '';
+      const resolvedCenterAreaCode = safeFormAreaCode || pendingFirstAreaCode;
+      if (resolvedCenterAreaCode) {
+        centerPayload.voterAreaCode = resolvedCenterAreaCode;
       }
 
       try {
@@ -1300,12 +1313,18 @@ export function AdminConsoleView({
     const { division, district, upazila, union, ward, centerName, voterAreaCode } =
       importLocation;
 
+    const csvFirstWard =
+      importMode === 'csv'
+        ? parsedCsvRows.map((r) => sanitizeCsvText(r.ward)).find(Boolean) || ''
+        : '';
+    const effectiveWard = ward.trim() || csvFirstWard;
+
     if (
       !division.trim() ||
       !district.trim() ||
       !upazila.trim() ||
       !union.trim() ||
-      !ward.trim() ||
+      !effectiveWard ||
       !centerName.trim()
     ) {
       setImportFeedback({
@@ -1362,9 +1381,11 @@ export function AdminConsoleView({
       const safeDistrict = cleanStr(district, 100);
       const safeUpazila = cleanStr(upazila, 100);
       const safeUnion = cleanStr(union, 120);
-      const safeWard = cleanStr(ward, 30);
+      const safeWard = cleanStr(effectiveWard, 30);
       const safeCenterName = cleanStr(centerName, 200);
-      const safeFormAreaCode = cleanStr(voterAreaCode, 60);
+      const csvFirstAreaCode =
+        parsedRows.map((r) => cleanStr(r.voterAreaCode, 60)).find(Boolean) || '';
+      const safeFormAreaCode = cleanStr(voterAreaCode, 60) || csvFirstAreaCode;
 
       if (
         !safeDivision ||

@@ -18,7 +18,11 @@ import type {
   UserRequestStatus,
   VoterRecord,
 } from '../types/schema';
-import { buildDeterministicCenterId } from './csvVoterParser';
+import {
+  buildDeterministicCenterId,
+  sanitizeCsvText,
+  unwrapExcelFormulaText,
+} from './csvVoterParser';
 import {
   matchesGenderLabel,
   parseSerialNumber,
@@ -43,6 +47,17 @@ function isVoterObject(val: unknown): val is Record<string, unknown> {
   );
 }
 
+function pickRtdbText(raw: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const val = raw[key];
+    if (val !== null && val !== undefined) {
+      const cleaned = unwrapExcelFormulaText(sanitizeCsvText(val));
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
 function normalizeVoterEntry(
   id: string,
   rtdbPath: string,
@@ -53,7 +68,15 @@ function normalizeVoterEntry(
   const district = String(raw.district ?? '').trim();
   const upazila = String(raw.upazila ?? '').trim();
   const union = String(raw.union ?? '').trim();
-  const ward = String(raw.ward ?? '').trim();
+  const ward = pickRtdbText(raw, [
+    'ward',
+    'wardNo',
+    'ward_no',
+    'ওয়ার্ড',
+    'ওয়ার্ড',
+    'ওয়ার্ড নং',
+    'ওয়ার্ড নং',
+  ]);
   const centerName = String(raw.centerName ?? raw.votingCenter ?? '').trim();
   const votingCenter = String(raw.votingCenter ?? raw.centerName ?? '').trim();
 
@@ -68,11 +91,29 @@ function normalizeVoterEntry(
       centerName || votingCenter || 'default-center'
     );
 
-  const rawSerial = String(raw.voterSerial ?? raw.serialNo ?? '').trim();
+  const rawSerial = unwrapExcelFormulaText(
+    sanitizeCsvText(raw.voterSerial ?? raw.serialNo ?? '')
+  );
   const numeric =
     typeof raw.serialNumeric === 'number' && Number.isFinite(raw.serialNumeric)
       ? raw.serialNumeric
       : parseSerialNumber(rawSerial || (raw.centerIndex as number | undefined));
+
+  const voterArea = pickRtdbText(raw, [
+    'voterArea',
+    'voter_area',
+    'area',
+    'ভোটার এলাকা',
+  ]);
+  const voterAreaCode = pickRtdbText(raw, [
+    'voterAreaCode',
+    'areaCode',
+    'voter_area_code',
+    'area_code',
+    'ভোটার এলাকা কোড',
+    'ভোটার এলাকার কোড',
+    'এলাকা কোড',
+  ]);
 
   return {
     id,
@@ -85,15 +126,15 @@ function normalizeVoterEntry(
     ward,
     centerName: centerName || votingCenter,
     votingCenter: votingCenter || centerName,
-    voterArea: raw.voterArea ? String(raw.voterArea) : '',
-    voterAreaCode: raw.voterAreaCode ? String(raw.voterAreaCode) : '',
+    voterArea,
+    voterAreaCode,
     voterSerial: rawSerial,
     centerIndex:
       typeof raw.centerIndex === 'number' ? raw.centerIndex : undefined,
-    serialNo: String(raw.serialNo ?? rawSerial),
+    serialNo: unwrapExcelFormulaText(sanitizeCsvText(raw.serialNo ?? rawSerial)),
     serialNumeric: numeric,
     name: String(raw.name ?? raw.voterName ?? '').trim(),
-    voterNo: String(raw.voterNo ?? '').trim(),
+    voterNo: unwrapExcelFormulaText(sanitizeCsvText(raw.voterNo ?? '')),
     fatherName: String(raw.fatherName ?? '').trim(),
     motherName: String(raw.motherName ?? '').trim(),
     gender: String(raw.gender ?? '').trim(),
@@ -174,6 +215,7 @@ export function buildCentersList(
     Object.entries(explicitCentersRaw as Record<string, unknown>).forEach(
       ([id, val]) => {
         if (!val || typeof val !== 'object') return;
+        const rawObj = val as Record<string, unknown>;
         const c = val as Partial<PollingCenter>;
         map.set(id, {
           id,
@@ -181,10 +223,17 @@ export function buildCentersList(
           district: String(c.district ?? '').trim(),
           upazila: String(c.upazila ?? '').trim(),
           union: String(c.union ?? '').trim(),
-          ward: String(c.ward ?? '').trim(),
+          ward: pickRtdbText(rawObj, ['ward', 'wardNo', 'ward_no', 'ওয়ার্ড', 'ওয়ার্ড']),
           centerName: String(c.centerName ?? c.votingCenter ?? '').trim(),
           votingCenter: String(c.votingCenter ?? c.centerName ?? '').trim(),
-          voterAreaCode: c.voterAreaCode ? String(c.voterAreaCode).trim() : '',
+          voterAreaCode: pickRtdbText(rawObj, [
+            'voterAreaCode',
+            'areaCode',
+            'voter_area_code',
+            'area_code',
+            'ভোটার এলাকা কোড',
+            'এলাকা কোড',
+          ]),
           totalVoters: Number(c.totalVoters ?? 0),
           maleCount: Number(c.maleCount ?? 0),
           femaleCount: Number(c.femaleCount ?? 0),
@@ -198,7 +247,14 @@ export function buildCentersList(
 
   const voterCounts = new Map<
     string,
-    { total: number; male: number; female: number; sample: VoterRecord }
+    {
+      total: number;
+      male: number;
+      female: number;
+      sample: VoterRecord;
+      firstWard: string;
+      firstAreaCode: string;
+    }
   >();
 
   for (const v of voters) {
@@ -206,8 +262,22 @@ export function buildCentersList(
     if (!cid) continue;
     let entry = voterCounts.get(cid);
     if (!entry) {
-      entry = { total: 0, male: 0, female: 0, sample: v };
+      entry = {
+        total: 0,
+        male: 0,
+        female: 0,
+        sample: v,
+        firstWard: v.ward?.trim() || '',
+        firstAreaCode: v.voterAreaCode?.trim() || '',
+      };
       voterCounts.set(cid, entry);
+    } else {
+      if (!entry.firstWard && v.ward?.trim()) {
+        entry.firstWard = v.ward.trim();
+      }
+      if (!entry.firstAreaCode && v.voterAreaCode?.trim()) {
+        entry.firstAreaCode = v.voterAreaCode.trim();
+      }
     }
     entry.total += 1;
     if (matchesGenderLabel(v.gender, 'মহিলা')) {
@@ -217,35 +287,40 @@ export function buildCentersList(
     }
   }
 
-  voterCounts.forEach(({ total, male, female, sample }, cid) => {
-    const existing = map.get(cid);
-    if (existing) {
-      existing.totalVoters = total;
-      existing.maleCount = male;
-      existing.femaleCount = female;
-      if (!existing.voterAreaCode && sample.voterAreaCode) {
-        existing.voterAreaCode = sample.voterAreaCode;
+  voterCounts.forEach(
+    ({ total, male, female, sample, firstWard, firstAreaCode }, cid) => {
+      const existing = map.get(cid);
+      if (existing) {
+        existing.totalVoters = total;
+        existing.maleCount = male;
+        existing.femaleCount = female;
+        if (!existing.ward && firstWard) {
+          existing.ward = firstWard;
+        }
+        if (!existing.voterAreaCode && firstAreaCode) {
+          existing.voterAreaCode = firstAreaCode;
+        }
+      } else {
+        map.set(cid, {
+          id: cid,
+          division: sample.division,
+          district: sample.district,
+          upazila: sample.upazila,
+          union: sample.union,
+          ward: firstWard || sample.ward,
+          centerName: sample.centerName || sample.votingCenter || 'ভোট কেন্দ্র',
+          votingCenter: sample.votingCenter || sample.centerName || 'ভোট কেন্দ্র',
+          voterAreaCode: firstAreaCode || sample.voterAreaCode || '',
+          totalVoters: total,
+          maleCount: male,
+          femaleCount: female,
+          uploadedByUid: '',
+          createdAt: sample.createdAt,
+          updatedAt: sample.createdAt,
+        });
       }
-    } else {
-      map.set(cid, {
-        id: cid,
-        division: sample.division,
-        district: sample.district,
-        upazila: sample.upazila,
-        union: sample.union,
-        ward: sample.ward,
-        centerName: sample.centerName || sample.votingCenter || 'ভোট কেন্দ্র',
-        votingCenter: sample.votingCenter || sample.centerName || 'ভোট কেন্দ্র',
-        voterAreaCode: sample.voterAreaCode || '',
-        totalVoters: total,
-        maleCount: male,
-        femaleCount: female,
-        uploadedByUid: '',
-        createdAt: sample.createdAt,
-        updatedAt: sample.createdAt,
-      });
     }
-  });
+  );
 
   const list = Array.from(map.values());
   list.sort((a, b) =>
@@ -254,6 +329,71 @@ export function buildCentersList(
     )
   );
   return list;
+}
+
+/**
+ * Ensures every VoterRecord preserves its CSV/DB-imported `ward` and `voterAreaCode`,
+ * falling back to its center metadata (`settings/centers`) or sibling center rows when missing.
+ */
+export function enrichVotersWithCenters(
+  voters: VoterRecord[],
+  centers: PollingCenter[]
+): VoterRecord[] {
+  if (voters.length === 0) return voters;
+  const centerById = new Map<string, PollingCenter>();
+  for (const c of centers) {
+    if (c.id) centerById.set(c.id, c);
+  }
+
+  const siblingMeta = new Map<string, { ward: string; voterAreaCode: string }>();
+  for (const v of voters) {
+    if (!v.centerId) continue;
+    const cur = siblingMeta.get(v.centerId) ?? { ward: '', voterAreaCode: '' };
+    const cleanWard = unwrapExcelFormulaText(sanitizeCsvText(v.ward));
+    const cleanAreaCode = unwrapExcelFormulaText(sanitizeCsvText(v.voterAreaCode));
+    if (!cur.ward && cleanWard) cur.ward = cleanWard;
+    if (!cur.voterAreaCode && cleanAreaCode) cur.voterAreaCode = cleanAreaCode;
+    siblingMeta.set(v.centerId, cur);
+  }
+
+  let anyChanged = false;
+  const enriched = voters.map((v) => {
+    const center = v.centerId ? centerById.get(v.centerId) : undefined;
+    const sibling = v.centerId ? siblingMeta.get(v.centerId) : undefined;
+
+    const cleanOwnWard = unwrapExcelFormulaText(sanitizeCsvText(v.ward));
+    const cleanOwnCode = unwrapExcelFormulaText(sanitizeCsvText(v.voterAreaCode));
+
+    const resolvedWard =
+      cleanOwnWard ||
+      unwrapExcelFormulaText(sanitizeCsvText(center?.ward ?? '')) ||
+      sibling?.ward ||
+      '';
+    const resolvedAreaCode =
+      cleanOwnCode ||
+      unwrapExcelFormulaText(sanitizeCsvText(center?.voterAreaCode ?? '')) ||
+      sibling?.voterAreaCode ||
+      '';
+    const resolvedUnion = sanitizeCsvText(v.union) || sanitizeCsvText(center?.union ?? '');
+
+    if (
+      resolvedWard === v.ward &&
+      resolvedAreaCode === (v.voterAreaCode ?? '') &&
+      resolvedUnion === v.union
+    ) {
+      return v;
+    }
+
+    anyChanged = true;
+    return {
+      ...v,
+      ward: resolvedWard,
+      voterAreaCode: resolvedAreaCode,
+      union: resolvedUnion,
+    };
+  });
+
+  return anyChanged ? enriched : voters;
 }
 
 export function normalizeEmail(email?: string | null): string {

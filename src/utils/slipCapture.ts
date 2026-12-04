@@ -267,9 +267,7 @@ export function buildSlipShareText(voter: VoterRecord, config: SlipPrintConfig):
     config.electionNameYear.trim() || 'ভোটার স্লিপ',
     `ভোটারের নাম: ${voter.name}`,
     `ভোটার ক্রমিক নং: ${voter.voterSerial?.trim() || voter.serialNo || '—'} | লিঙ্গ: ${formatGenderBangla(voter.gender)}`,
-    voter.voterAreaCode?.trim()
-      ? `ভোটার এলাকা কোড: ${toBanglaDigits(voter.voterAreaCode.trim())}`
-      : '',
+    `ওয়ার্ডঃ- ${voter.ward?.trim() ? toBanglaDigits(voter.ward.trim()) : '—'} | ভোটার এলাকা কোডঃ- ${voter.voterAreaCode?.trim() ? toBanglaDigits(voter.voterAreaCode.trim()) : '—'}`,
     `ভোট কেন্দ্র: ${voter.votingCenter?.trim() || voter.centerName || '—'}`,
     voter.buildingName?.trim()
       ? `ভবন: ${voter.buildingName.trim()}${

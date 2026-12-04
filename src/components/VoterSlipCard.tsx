@@ -169,8 +169,8 @@ export function VoterSlipCard({
             <div style={{ fontWeight: 400 }}>
               {voter.division || '—'} · {voter.district || '—'} · {voter.upazila || '—'}
             </div>
-            <div style={{ fontWeight: 500 }}>
-              ইউনিয়ন: {voter.union || '—'} | ওয়ার্ড: {wardText} | কোড:{' '}
+            <div style={{ fontSize: '9px', fontWeight: 500, lineHeight: 1.25 }}>
+              ইউনিয়ন: {voter.union || '—'} | ওয়ার্ডঃ- {wardText} | ভোটার এলাকা কোডঃ-{' '}
               <span className="tabular-nums" style={{ fontWeight: 700 }}>
                 {areaCodeText}
               </span>
@@ -948,12 +948,18 @@ export function VoterSlipCard({
             gap: '2px',
           }}
         >
-          <div style={{ fontSize: '6.2pt', fontWeight: 600, color: '#1e293b', ...BENGALI_TEXT_STYLE }}>
-            {voter.division || '—'} · {voter.district || '—'} · {voter.upazila || '—'} | ইউনিয়ন:{' '}
-            {voter.union || '—'} | ওয়ার্ড: {wardText} | কোড:{' '}
-            <span className="tabular-nums" style={{ fontWeight: 800 }}>
-              {areaCodeText}
-            </span>
+          <div style={{ fontSize: '6pt', fontWeight: 600, color: '#1e293b', ...BENGALI_TEXT_STYLE, lineHeight: 1.3 }}>
+            <div>
+              {voter.division || '—'} · {voter.district || '—'} · {voter.upazila || '—'} | ইউনিয়ন:{' '}
+              {voter.union || '—'}
+            </div>
+            <div>
+              ওয়ার্ডঃ- <span className="tabular-nums" style={{ fontWeight: 800 }}>{wardText}</span> |{' '}
+              ভোটার এলাকা কোডঃ-{' '}
+              <span className="tabular-nums" style={{ fontWeight: 800 }}>
+                {areaCodeText}
+              </span>
+            </div>
           </div>
 
           <div

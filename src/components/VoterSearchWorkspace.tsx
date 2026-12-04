@@ -25,6 +25,7 @@ import {
 } from '../utils/slipHelpers';
 import {
   buildCentersList,
+  enrichVotersWithCenters,
   filterCentersByUserScope,
   filterVotersByUserScope,
   getAccessScopeDescriptionBn,
@@ -130,7 +131,8 @@ export function VoterSearchWorkspace({
   }, [externalCenters, externalVoters, localCenters, userRequest, isAdmin]);
 
   const allVotersSource = useMemo(() => {
-    const rawVoters = externalVoters ?? localVoters;
+    const rawVoters =
+      externalVoters ?? enrichVotersWithCenters(localVoters, centers);
     return filterVotersByUserScope(rawVoters, centers, userRequest, isAdmin);
   }, [externalVoters, localVoters, centers, userRequest, isAdmin]);
 
@@ -701,10 +703,8 @@ export function VoterSearchWorkspace({
                 {getCenterTitle(activeCenter) || 'নামহীন কেন্দ্র'}
               </div>
               <div className="text-slate-600 mt-0.5">
-                {activeCenter.union} · ওয়ার্ড {activeCenter.ward}
-                {activeCenter.voterAreaCode
-                  ? ` · এলাকা কোড ${activeCenter.voterAreaCode}`
-                  : ''}
+                {activeCenter.union} · ওয়ার্ডঃ- {activeCenter.ward || '—'} | ভোটার এলাকা কোডঃ-{' '}
+                {activeCenter.voterAreaCode || '—'}
               </div>
             </div>
             <div>

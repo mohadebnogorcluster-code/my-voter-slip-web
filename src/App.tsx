@@ -21,6 +21,7 @@ import { buildDefaultPrintConfig, formatBnNumber } from './utils/slipHelpers';
 import {
   buildCentersList,
   encodeEmailKey,
+  enrichVotersWithCenters,
   extractSettingsFromRtdb,
   filterCentersByUserScope,
   filterVotersByUserScope,
@@ -307,7 +308,11 @@ function PortalShell() {
         const updated = byId.get(item.id);
         if (
           updated &&
-          (updated.buildingName !== item.buildingName || updated.roomNumber !== item.roomNumber)
+          (updated.buildingName !== item.buildingName ||
+            updated.roomNumber !== item.roomNumber ||
+            updated.ward !== item.ward ||
+            (updated.voterAreaCode ?? '') !== (item.voterAreaCode ?? '') ||
+            updated.union !== item.union)
         ) {
           changed = true;
           return updated;
@@ -373,14 +378,23 @@ function PortalShell() {
     };
   }, [user?.uid, hasWorkspaceAccess]);
 
+  const enrichedVoters = useMemo(
+    () => enrichVotersWithCenters(allVoters, centersList),
+    [allVoters, centersList]
+  );
+
+  useEffect(() => {
+    handleSyncVotersIntoQueue(enrichedVoters);
+  }, [enrichedVoters]);
+
   const scopedCenters = useMemo(
     () => filterCentersByUserScope(centersList, userRequest, isAdmin),
     [centersList, userRequest, isAdmin]
   );
 
   const scopedVoters = useMemo(
-    () => filterVotersByUserScope(allVoters, scopedCenters, userRequest, isAdmin),
-    [allVoters, scopedCenters, userRequest, isAdmin]
+    () => filterVotersByUserScope(enrichedVoters, scopedCenters, userRequest, isAdmin),
+    [enrichedVoters, scopedCenters, userRequest, isAdmin]
   );
 
   const scopedSeatPlans = useMemo(() => {
@@ -679,7 +693,7 @@ function PortalShell() {
         {activeView === 'admin' && isAdmin && (
           <AdminConsoleView
             adminUid={user.uid}
-            allVoters={allVoters}
+            allVoters={enrichedVoters}
             centersList={centersList}
             seatPlans={seatPlans}
             printConfig={printConfig}

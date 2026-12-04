@@ -77,7 +77,21 @@ const HEADER_ALIASES: Record<CsvMappedField, string[]> = {
     'centername',
   ],
   gender: ['লিঙ্গ', 'gender', 'sex'],
-  ward: ['ওয়ার্ড', 'ওয়ার্ড', 'ওয়ার্ডনং', 'ওয়ার্ডনম্বর', 'ward', 'wardno'],
+  ward: [
+    'ওয়ার্ড',
+    'ওয়ার্ড',
+    'ওয়ার্ডঃ',
+    'ওয়ার্ডঃ',
+    'ওয়ার্ডনং',
+    'ওয়ার্ডনং',
+    'ওয়ার্ডনম্বর',
+    'ওয়ার্ডনম্বর',
+    'ওয়ার্ডনংঃ',
+    'ward',
+    'wardno',
+    'ward_no',
+    'wardnumber',
+  ],
   voterSerial: [
     'ভোটারক্রমিক',
     'ভোটারক্রমিকনং',
@@ -129,26 +143,31 @@ const HEADER_ALIASES: Record<CsvMappedField, string[]> = {
   voterArea: ['ভোটারএলাকা', 'এলাকা', 'voterarea', 'voter_area', 'area'],
   voterAreaCode: [
     'ভোটারএলাকাকোড',
+    'ভোটারএলাকারকোড',
+    'ভোটারএলাকানং',
+    'ভোটারএলাকানম্বর',
     'এলাকাকোড',
+    'এলাকারকোড',
+    'কোড',
     'voterareacode',
     'voter_area_code',
     'areacode',
     'area_code',
+    'code',
   ],
 };
 
 function normalizeHeaderKey(raw: string): string {
   return sanitizeCsvText(raw)
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[\s\-_:./()]+/g, '');
+    .replace(/[\s\-_:./()ঃ]+/g, '');
 }
 
 function matchHeaderField(header: string): CsvMappedField | null {
   const norm = normalizeHeaderKey(header);
   for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
-    const normalizedAliases = aliases.map((a) =>
-      a.normalize('NFC').toLowerCase().replace(/[\s\-_:./()]+/g, '')
-    );
+    const normalizedAliases = aliases.map((a) => normalizeHeaderKey(a));
     if (normalizedAliases.includes(norm)) {
       return field as CsvMappedField;
     }
@@ -190,6 +209,9 @@ export function parseCsvMatrix(text: string): string[][] {
         current += ch;
       }
     } else if (ch === '"') {
+      if (current.trim() === '=') {
+        current = '';
+      }
       inQuotes = true;
     } else if (ch === ',') {
       row.push(sanitizeCsvText(current));
@@ -218,9 +240,13 @@ export function parseCsvMatrix(text: string): string[][] {
   return rows;
 }
 
-function unwrapExcelFormulaText(val: string): string {
-  const m = val.match(/^="(.*)"$/);
-  return m ? m[1] : val;
+export function unwrapExcelFormulaText(val: string): string {
+  const trimmed = val.trim();
+  const quotedMatch = trimmed.match(/^=\s*"(.*)"$/);
+  if (quotedMatch) return quotedMatch[1].trim();
+  const bareFormulaMatch = trimmed.match(/^=([0-9০-৯A-Za-z._/\-\s]+)$/);
+  if (bareFormulaMatch) return bareFormulaMatch[1].trim();
+  return trimmed;
 }
 
 export function parseVoterCsvText(csvText: string): ParsedVoterImportRow[] {
