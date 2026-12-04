@@ -19,6 +19,7 @@ import {
   FileUp,
   Copy,
   ShieldAlert,
+  RefreshCw,
 } from 'lucide-react';
 import { auth, handleDatabaseError, OperationType, rtdb } from '../firebase';
 import type {
@@ -37,6 +38,7 @@ import {
   formatIsoDateShort,
   persistLocalPrintConfig,
   resizeImageFileToDataUrl,
+  toBanglaDigits,
   toTimestampMillis,
 } from '../utils/slipHelpers';
 import {
@@ -44,6 +46,8 @@ import {
   encodeEmailKey,
   filterCentersByUserScope,
   getAccessScopeDescriptionBn,
+  mergeCenterVotersForUpload,
+  mergeUniqueAreaCodes,
   mergeUserRequestCollections,
   normalizeEmail,
   parseRtdbVotersSnapshot,
@@ -56,10 +60,10 @@ import {
 import {
   buildDeterministicCenterId,
   exportVotersToCsvContent,
-  parseSerialInteger,
   parseVoterCsvText,
   sanitizeCsvText,
   SAMPLE_VOTER_CSV_CONTENT,
+  unwrapExcelFormulaText,
   type ParsedVoterImportRow,
 } from '../utils/csvVoterParser';
 import { downloadBlob } from '../utils/slipCapture';
@@ -392,6 +396,7 @@ export function AdminConsoleView({
   const [csvFileName, setCsvFileName] = useState('');
   const [parsedCsvRows, setParsedCsvRows] = useState<ParsedVoterImportRow[]>([]);
   const [impJsonText, setImpJsonText] = useState('');
+  const [mergeExistingOnImport, setMergeExistingOnImport] = useState(true);
   const [importing, setImporting] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{
     type: 'success' | 'error';
@@ -399,6 +404,11 @@ export function AdminConsoleView({
     isPermissionError?: boolean;
   } | null>(null);
   const [copiedRules, setCopiedRules] = useState(false);
+  const [syncingMetadata, setSyncingMetadata] = useState(false);
+  const [metadataSyncMsg, setMetadataSyncMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Subscribe to RTDB `pending_uploads`
   useEffect(() => {
@@ -849,17 +859,23 @@ export function AdminConsoleView({
   };
 
   const handleCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
     setImportFeedback(null);
     try {
-      const text = await file.text();
-      const rows = parseVoterCsvText(text);
-      setCsvFileName(file.name);
-      setParsedCsvRows(rows);
-      const csvWard = rows.map((r) => sanitizeCsvText(r.ward)).find(Boolean) || '';
-      const csvAreaCode =
-        rows.map((r) => sanitizeCsvText(r.voterAreaCode)).find(Boolean) || '';
+      const combinedRows: ParsedVoterImportRow[] = [];
+      for (const file of files) {
+        const text = await file.text();
+        const rows = parseVoterCsvText(text);
+        combinedRows.push(...rows);
+      }
+      setCsvFileName(files.map((f) => f.name).join(', '));
+      setParsedCsvRows(combinedRows);
+      const csvWard =
+        combinedRows.map((r) => sanitizeCsvText(r.ward)).find(Boolean) || '';
+      const csvAreaCode = mergeUniqueAreaCodes(
+        combinedRows.map((r) => r.voterAreaCode)
+      );
       if (csvWard || csvAreaCode) {
         setImportLocation((prev) => ({
           ...prev,
@@ -868,7 +884,7 @@ export function AdminConsoleView({
         }));
       }
     } catch (err) {
-      setCsvFileName(file.name);
+      setCsvFileName(files.map((f) => f.name).join(', '));
       setParsedCsvRows([]);
       setImportFeedback({
         type: 'error',
@@ -876,6 +892,183 @@ export function AdminConsoleView({
       });
     } finally {
       e.target.value = '';
+    }
+  };
+
+  // Audit existing centers & voters to identify recoverable vs missing metadata in RTDB
+  const metadataAudit = useMemo(() => {
+    const votersByCenter = new Map<string, VoterRecord[]>();
+    for (const v of allVoters ?? []) {
+      if (!v.centerId) continue;
+      const arr = votersByCenter.get(v.centerId) ?? [];
+      arr.push(v);
+      votersByCenter.set(v.centerId, arr);
+    }
+
+    const syncableCenters: Array<{
+      center: PollingCenter;
+      recoveredWard: string;
+      recoveredAreaCode: string;
+    }> = [];
+    const missingCodeCenters: PollingCenter[] = [];
+    let completeCount = 0;
+
+    for (const c of centers) {
+      const centerVoters = votersByCenter.get(c.id) ?? [];
+      const rowAreaCode = mergeUniqueAreaCodes(
+        centerVoters.map((v) => v.voterAreaCode)
+      );
+      const rowWard =
+        centerVoters.map((v) => sanitizeCsvText(v.ward)).find(Boolean) || '';
+
+      const combinedCode = mergeUniqueAreaCodes([c.voterAreaCode, rowAreaCode]);
+      const combinedWard = sanitizeCsvText(c.ward) || rowWard;
+
+      if (!combinedCode) {
+        missingCodeCenters.push(c);
+      } else {
+        completeCount += 1;
+      }
+
+      const needsCenterWrite =
+        (combinedCode && combinedCode !== sanitizeCsvText(c.voterAreaCode ?? '')) ||
+        (combinedWard && combinedWard !== sanitizeCsvText(c.ward));
+      if (needsCenterWrite) {
+        syncableCenters.push({
+          center: c,
+          recoveredWard: combinedWard,
+          recoveredAreaCode: combinedCode,
+        });
+      }
+    }
+
+    return {
+      totalCenters: centers.length,
+      completeCount,
+      syncableCenters,
+      missingCodeCenters,
+    };
+  }, [centers, allVoters]);
+
+  const handleSyncMissingCenterMetadata = async () => {
+    setSyncingMetadata(true);
+    setMetadataSyncMsg(null);
+    try {
+      const [centersSnap, votersSnap] = await Promise.all([
+        get(ref(rtdb, 'settings/centers')),
+        get(ref(rtdb, 'voters')),
+      ]);
+
+      const rawCenters =
+        centersSnap.exists() && typeof centersSnap.val() === 'object'
+          ? (centersSnap.val() as Record<string, Record<string, unknown>>)
+          : {};
+      const parsedVoters = parseRtdbVotersSnapshot(votersSnap.val());
+
+      const votersByCenter = new Map<string, VoterRecord[]>();
+      for (const v of parsedVoters) {
+        if (!v.centerId) continue;
+        const arr = votersByCenter.get(v.centerId) ?? [];
+        arr.push(v);
+        votersByCenter.set(v.centerId, arr);
+      }
+
+      const multiUpdates: Record<string, unknown> = {};
+      let syncedCentersCount = 0;
+      let updatedVotersCount = 0;
+      const nowTimestamp = Date.now();
+
+      const allCenterIds = new Set<string>([
+        ...Object.keys(rawCenters),
+        ...Array.from(votersByCenter.keys()),
+      ]);
+
+      for (const cid of allCenterIds) {
+        const rawCenter = rawCenters[cid] ?? {};
+        const centerVoters = votersByCenter.get(cid) ?? [];
+
+        const rawCenterCode = unwrapExcelFormulaText(
+          sanitizeCsvText(rawCenter.voterAreaCode ?? rawCenter.areaCode ?? '')
+        );
+        const rawCenterWard = unwrapExcelFormulaText(
+          sanitizeCsvText(rawCenter.ward ?? rawCenter.wardNo ?? '')
+        );
+
+        const rowAreaCodes = mergeUniqueAreaCodes(
+          centerVoters.map((v) => v.voterAreaCode)
+        );
+        const rowWard =
+          centerVoters.map((v) => sanitizeCsvText(v.ward)).find(Boolean) || '';
+
+        const finalAreaCode = mergeUniqueAreaCodes([rawCenterCode, rowAreaCodes]);
+        const finalWard = rawCenterWard || rowWard;
+
+        if (
+          rawCenters[cid] &&
+          ((finalAreaCode && finalAreaCode !== rawCenterCode) ||
+            (finalWard && finalWard !== rawCenterWard))
+        ) {
+          if (finalAreaCode) {
+            multiUpdates[`settings/centers/${cid}/voterAreaCode`] = finalAreaCode;
+          }
+          if (finalWard) {
+            multiUpdates[`settings/centers/${cid}/ward`] = finalWard;
+          }
+          multiUpdates[`settings/centers/${cid}/updatedAt`] = nowTimestamp;
+          syncedCentersCount += 1;
+        }
+
+        // Backfill or clean Excel ="..." wrappers on voter rows if center has single area code / ward
+        const singleCenterCode =
+          finalAreaCode && !finalAreaCode.includes(',') ? finalAreaCode : '';
+        for (const v of centerVoters) {
+          const path = v.rtdbPath || `voters/${cid}/${v.id}`;
+          let rowDirty = false;
+          if (!v.ward && finalWard) {
+            multiUpdates[`${path}/ward`] = finalWard;
+            rowDirty = true;
+          }
+          if (!v.voterAreaCode && singleCenterCode) {
+            multiUpdates[`${path}/voterAreaCode`] = singleCenterCode;
+            rowDirty = true;
+          }
+          if (rowDirty) updatedVotersCount += 1;
+        }
+      }
+
+      if (Object.keys(multiUpdates).length === 0) {
+        setMetadataSyncMsg({
+          type: 'success',
+          text:
+            metadataAudit.missingCodeCenters.length > 0
+              ? `যেসব কেন্দ্রের ভোটার তথ্যে এলাকা কোড ছিল সেগুলো আগেই সিঙ্ক করা রয়েছে। তবে ${formatBnNumber(
+                  metadataAudit.missingCodeCenters.length
+                )}টি কেন্দ্রের ডাটাবেসে এখনো ভোটার এলাকা কোড সংরক্ষিত নেই — সেগুলোর CSV পুনরায় আপলোড করুন।`
+              : 'সকল কেন্দ্রের ওয়ার্ড ও ভোটার এলাকা কোড মেটাডাটা ইতিমধ্যেই সম্পূর্ণ ও সিঙ্ক করা রয়েছে।',
+        });
+        return;
+      }
+
+      await update(ref(rtdb), multiUpdates);
+      await refreshCenters();
+      setMetadataSyncMsg({
+        type: 'success',
+        text: `মেটাডাটা সিঙ্ক সম্পন্ন: ${formatBnNumber(
+          syncedCentersCount
+        )}টি কেন্দ্র এবং ${formatBnNumber(
+          updatedVotersCount
+        )}টি ভোটার সারির ওয়ার্ড/এলাকা কোড আপডেট হয়েছে।`,
+      });
+    } catch (err) {
+      setMetadataSyncMsg({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? `মেটাডাটা সিঙ্ক ব্যর্থ: ${err.message}`
+            : 'মেটাডাটা সিঙ্ক করা যায়নি।',
+      });
+    } finally {
+      setSyncingMetadata(false);
     }
   };
 
@@ -1089,134 +1282,32 @@ export function AdminConsoleView({
       const shouldMerge =
         explicitMerge !== undefined ? explicitMerge : autoMergeDisjointGender;
 
-      type CombinedRow = {
-        voterSerial: string;
-        serialNo: string;
-        serialNumeric: number;
-        ward: string;
-        name: string;
-        voterNo: string;
-        fatherName: string;
-        motherName: string;
-        gender: string;
-        dateOfBirth: string;
-        address: string;
-        occupation: string;
-        voterArea: string;
-        voterAreaCode: string;
-        createdAt: unknown;
-      };
-
-      const combinedRows: CombinedRow[] = [];
-
+      let existingParsed: VoterRecord[] = [];
       if (shouldMerge) {
         const existingVotersSnap = await get(ref(rtdb, `voters/${centerId}`));
-        const existingParsed = existingVotersSnap.exists()
-          ? parseRtdbVotersSnapshot({ [centerId]: existingVotersSnap.val() })
-          : [];
-        const incomingKeys = new Set(
-          item.voters.map(
-            (r) =>
-              `${cleanStr(r.gender, 40)}|${cleanStr(r.voterSerial, 40)}|${cleanStr(
-                r.voterNo,
-                80
-              )}`
-          )
-        );
-        for (const ev of existingParsed) {
-          const k = `${cleanStr(ev.gender, 40)}|${cleanStr(
-            ev.voterSerial || ev.serialNo,
-            40
-          )}|${cleanStr(ev.voterNo, 80)}`;
-          if (incomingKeys.has(k)) continue;
-          combinedRows.push({
-            voterSerial: cleanStr(ev.voterSerial || ev.serialNo, 40),
-            serialNo: cleanStr(ev.serialNo || ev.voterSerial, 40),
-            serialNumeric: ev.serialNumeric ?? 0,
-            ward: cleanStr(ev.ward, 30) || safeWard,
-            name: cleanStr(ev.name, 200),
-            voterNo: cleanStr(ev.voterNo, 80),
-            fatherName: cleanStr(ev.fatherName, 200),
-            motherName: cleanStr(ev.motherName, 200),
-            gender: cleanStr(ev.gender, 40),
-            dateOfBirth: cleanStr(ev.dateOfBirth, 60),
-            address: cleanStr(ev.address, 300),
-            occupation: cleanStr(ev.occupation, 120),
-            voterArea: cleanStr(ev.voterArea, 180),
-            voterAreaCode: cleanStr(ev.voterAreaCode, 60) || safeFormAreaCode,
-            createdAt: ev.createdAt || nowTimestamp,
+        if (existingVotersSnap.exists()) {
+          existingParsed = parseRtdbVotersSnapshot({
+            [centerId]: existingVotersSnap.val(),
           });
         }
       }
 
-      item.voters.forEach((row, idx) => {
-        const rawVoterSerial = cleanStr(row.voterSerial, 40);
-        const serialNum = parseSerialInteger(rawVoterSerial, idx + 1);
-        combinedRows.push({
-          voterSerial: rawVoterSerial,
-          serialNo: rawVoterSerial || String(idx + 1),
-          serialNumeric: serialNum,
-          ward: cleanStr(row.ward, 30) || safeWard,
-          name: cleanStr(row.name, 200),
-          voterNo: cleanStr(row.voterNo, 80),
-          fatherName: cleanStr(row.fatherName, 200),
-          motherName: cleanStr(row.motherName, 200),
-          gender: cleanStr(row.gender, 40),
-          dateOfBirth: cleanStr(row.dateOfBirth, 60),
-          address: cleanStr(row.address, 300),
-          occupation: cleanStr(row.occupation, 120),
-          voterArea: cleanStr(row.voterArea, 180),
-          voterAreaCode: cleanStr(row.voterAreaCode, 60) || safeFormAreaCode,
-          createdAt: nowTimestamp,
-        });
-      });
-
-      let maleCount = 0;
-      let femaleCount = 0;
-      const votersMap: Record<string, Record<string, unknown>> = {};
-
-      combinedRows.forEach((row, idx) => {
-        const centerIndex = idx + 1;
-        const gLower = row.gender.toLowerCase();
-        if (
-          gLower.includes('female') ||
-          row.gender.includes('মহিলা') ||
-          row.gender.includes('নারী')
-        ) {
-          femaleCount += 1;
-        } else if (gLower.includes('male') || row.gender.includes('পুরুষ')) {
-          maleCount += 1;
-        }
-
-        const voterDoc: Record<string, unknown> = {
-          centerId,
-          division: safeDivision,
-          district: safeDistrict,
-          upazila: safeUpazila,
-          union: safeUnion,
-          ward: row.ward || safeWard,
-          centerName: safeCenterName,
-          votingCenter: safeCenterName,
-          voterSerial: row.voterSerial,
-          centerIndex,
-          serialNo: row.serialNo || String(centerIndex),
-          serialNumeric: row.serialNumeric || centerIndex,
-          name: row.name,
-          voterNo: row.voterNo,
-          fatherName: row.fatherName,
-          motherName: row.motherName,
-          gender: row.gender,
-          dateOfBirth: row.dateOfBirth,
-          address: row.address,
-          occupation: row.occupation,
-          createdAt: row.createdAt,
-        };
-
-        if (row.voterArea) voterDoc.voterArea = row.voterArea;
-        if (row.voterAreaCode) voterDoc.voterAreaCode = row.voterAreaCode;
-
-        const voterKey = `v_${String(centerIndex).padStart(5, '0')}`;
-        votersMap[voterKey] = voterDoc;
+      const mergeResult = mergeCenterVotersForUpload({
+        centerId,
+        division: safeDivision,
+        district: safeDistrict,
+        upazila: safeUpazila,
+        union: safeUnion,
+        ward: safeWard,
+        centerName: safeCenterName,
+        formAreaCode: safeFormAreaCode,
+        existingCenterAreaCode: existingData?.voterAreaCode
+          ? cleanStr(existingData.voterAreaCode, 120)
+          : '',
+        existingVoters: existingParsed,
+        incomingRows: item.voters,
+        mergeWithExisting: shouldMerge,
+        nowTimestamp,
       });
 
       const createdAt =
@@ -1227,21 +1318,18 @@ export function AdminConsoleView({
         district: safeDistrict,
         upazila: safeUpazila,
         union: safeUnion,
-        ward: safeWard,
+        ward: mergeResult.resolvedWard || safeWard,
         centerName: safeCenterName,
         votingCenter: safeCenterName,
-        totalVoters: combinedRows.length,
-        maleCount,
-        femaleCount,
+        totalVoters: mergeResult.totalVoters,
+        maleCount: mergeResult.maleCount,
+        femaleCount: mergeResult.femaleCount,
         uploadedByUid: item.uploadedByUid || auth.currentUser?.uid || adminUid,
         createdAt,
         updatedAt: nowTimestamp,
       };
-      const pendingFirstAreaCode =
-        combinedRows.map((r) => cleanStr(r.voterAreaCode, 60)).find(Boolean) || '';
-      const resolvedCenterAreaCode = safeFormAreaCode || pendingFirstAreaCode;
-      if (resolvedCenterAreaCode) {
-        centerPayload.voterAreaCode = resolvedCenterAreaCode;
+      if (mergeResult.mergedAreaCode) {
+        centerPayload.voterAreaCode = mergeResult.mergedAreaCode;
       }
 
       try {
@@ -1252,7 +1340,7 @@ export function AdminConsoleView({
       }
 
       try {
-        await set(ref(rtdb, `voters/${centerId}`), votersMap);
+        await set(ref(rtdb, `voters/${centerId}`), mergeResult.votersMap);
       } catch (err2) {
         const msg = err2 instanceof Error ? err2.message : String(err2);
         throw new Error(`voters/${centerId} — ${msg}`);
@@ -1268,8 +1356,10 @@ export function AdminConsoleView({
       await refreshCenters();
       setPendingUploadSuccess(
         `"${safeCenterName}" কেন্দ্রের ${formatBnNumber(
-          combinedRows.length
-        )} জন ভোটার অনুমোদিত হয়ে মূল ডাটাবেসে যুক্ত হয়েছে এবং ভোটার স্লিপ সার্চের জন্য সক্রিয় হয়েছে।`
+          mergeResult.totalVoters
+        )} জন ভোটার অনুমোদিত হয়ে মূল ডাটাবেসে যুক্ত হয়েছে (নতুন: ${formatBnNumber(
+          mergeResult.addedNewCount
+        )} জন)।`
       );
       setTimeout(() => setPendingUploadSuccess(null), 5000);
     } catch (err) {
@@ -1383,9 +1473,13 @@ export function AdminConsoleView({
       const safeUnion = cleanStr(union, 120);
       const safeWard = cleanStr(effectiveWard, 30);
       const safeCenterName = cleanStr(centerName, 200);
-      const csvFirstAreaCode =
-        parsedRows.map((r) => cleanStr(r.voterAreaCode, 60)).find(Boolean) || '';
-      const safeFormAreaCode = cleanStr(voterAreaCode, 60) || csvFirstAreaCode;
+      const csvFirstAreaCode = mergeUniqueAreaCodes(
+        parsedRows.map((r) => cleanStr(r.voterAreaCode, 60))
+      );
+      const safeFormAreaCode = mergeUniqueAreaCodes([
+        cleanStr(voterAreaCode, 120),
+        csvFirstAreaCode,
+      ]);
 
       if (
         !safeDivision ||
@@ -1411,74 +1505,45 @@ export function AdminConsoleView({
         throw new Error('অবৈধ centerId তৈরি হয়েছে।');
       }
 
-      let maleCount = 0;
-      let femaleCount = 0;
       const nowTimestamp = Date.now();
-
-      const votersMap: Record<string, Record<string, unknown>> = {};
-
-      parsedRows.forEach((row, idx) => {
-        const centerIndex = idx + 1;
-        // Preserve exact voterSerial from "ভোটার ক্রমিক" column; never overwrite with centerIndex
-        const rawVoterSerial = cleanStr(row.voterSerial ?? row.serialNo, 40);
-        const serialStr = rawVoterSerial || String(centerIndex);
-        const serialNum = parseSerialInteger(rawVoterSerial, centerIndex);
-        const rowWard = cleanStr(row.ward, 30) || safeWard;
-
-        const genderStr = cleanStr(row.gender, 40);
-        const gLower = genderStr.toLowerCase();
-        if (gLower.includes('female') || gLower.includes('মহিলা') || gLower.includes('নারী')) {
-          femaleCount += 1;
-        } else if (gLower.includes('male') || gLower.includes('পুরুষ')) {
-          maleCount += 1;
-        }
-
-        // Ignore CSV votingCenter column completely; strictly enforce Admin's centerId & centerName
-        const voterDoc: Record<string, unknown> = {
-          centerId,
-          division: safeDivision,
-          district: safeDistrict,
-          upazila: safeUpazila,
-          union: safeUnion,
-          ward: rowWard,
-          centerName: safeCenterName,
-          votingCenter: safeCenterName,
-          voterSerial: rawVoterSerial,
-          centerIndex,
-          serialNo: serialStr,
-          serialNumeric: serialNum,
-          name: cleanStr(row.name, 200),
-          voterNo: cleanStr(row.voterNo, 80),
-          fatherName: cleanStr(row.fatherName, 200),
-          motherName: cleanStr(row.motherName, 200),
-          gender: genderStr,
-          dateOfBirth: cleanStr(row.dateOfBirth, 60),
-          address: cleanStr(row.address, 300),
-          occupation: cleanStr(row.occupation, 120),
-          createdAt: nowTimestamp,
-        };
-
-        const rowVoterArea = cleanStr(row.voterArea, 180);
-        if (rowVoterArea) {
-          voterDoc.voterArea = rowVoterArea;
-        }
-
-        const rowAreaCode = cleanStr(row.voterAreaCode, 60) || safeFormAreaCode;
-        if (rowAreaCode) {
-          voterDoc.voterAreaCode = rowAreaCode;
-        }
-
-        const voterKey = `v_${String(centerIndex).padStart(5, '0')}`;
-        votersMap[voterKey] = voterDoc;
-      });
-
       let existingData: Record<string, unknown> | null = null;
+      let existingParsedVoters: VoterRecord[] = [];
+
       try {
-        const existingCenterSnap = await get(ref(rtdb, `settings/centers/${centerId}`));
+        const [existingCenterSnap, existingVotersSnap] = await Promise.all([
+          get(ref(rtdb, `settings/centers/${centerId}`)),
+          mergeExistingOnImport
+            ? get(ref(rtdb, `voters/${centerId}`))
+            : Promise.resolve(null),
+        ]);
         existingData = existingCenterSnap.val() as Record<string, unknown> | null;
+        if (existingVotersSnap && existingVotersSnap.exists()) {
+          existingParsedVoters = parseRtdbVotersSnapshot({
+            [centerId]: existingVotersSnap.val(),
+          });
+        }
       } catch {
         // Fallback when pre-read fails
       }
+
+      const mergeResult = mergeCenterVotersForUpload({
+        centerId,
+        division: safeDivision,
+        district: safeDistrict,
+        upazila: safeUpazila,
+        union: safeUnion,
+        ward: safeWard,
+        centerName: safeCenterName,
+        formAreaCode: safeFormAreaCode,
+        existingCenterAreaCode: existingData?.voterAreaCode
+          ? cleanStr(existingData.voterAreaCode, 120)
+          : '',
+        existingVoters: existingParsedVoters,
+        incomingRows: parsedRows,
+        mergeWithExisting: mergeExistingOnImport,
+        nowTimestamp,
+      });
+
       const createdAt =
         existingData && existingData.createdAt ? existingData.createdAt : nowTimestamp;
 
@@ -1487,18 +1552,18 @@ export function AdminConsoleView({
         district: safeDistrict,
         upazila: safeUpazila,
         union: safeUnion,
-        ward: safeWard,
+        ward: mergeResult.resolvedWard || safeWard,
         centerName: safeCenterName,
         votingCenter: safeCenterName,
-        totalVoters: Math.trunc(parsedRows.length),
-        maleCount: Math.trunc(maleCount),
-        femaleCount: Math.trunc(femaleCount),
+        totalVoters: mergeResult.totalVoters,
+        maleCount: mergeResult.maleCount,
+        femaleCount: mergeResult.femaleCount,
         uploadedByUid: currentUid,
         createdAt,
         updatedAt: nowTimestamp,
       };
-      if (safeFormAreaCode) {
-        centerPayload.voterAreaCode = safeFormAreaCode;
+      if (mergeResult.mergedAreaCode) {
+        centerPayload.voterAreaCode = mergeResult.mergedAreaCode;
       }
 
       try {
@@ -1509,18 +1574,37 @@ export function AdminConsoleView({
       }
 
       try {
-        await set(ref(rtdb, `voters/${centerId}`), votersMap);
+        await set(ref(rtdb, `voters/${centerId}`), mergeResult.votersMap);
       } catch (err2) {
         const msg = err2 instanceof Error ? err2.message : String(err2);
         throw new Error(`voters/${centerId} — ${msg}`);
       }
 
-      const voterCountSaved = Object.keys(votersMap).length;
+      const summaryParts: string[] = [
+        `"${safeCenterName}" কেন্দ্রে মোট ${formatBnNumber(mergeResult.totalVoters)} জন ভোটার সংরক্ষিত হয়েছে`,
+      ];
+      if (existingParsedVoters.length > 0 && mergeExistingOnImport) {
+        summaryParts.push(
+          `নতুন যুক্ত: ${formatBnNumber(mergeResult.addedNewCount)} জন`,
+          `মেটাডাটা আপডেট (পুনরাবৃত্তি পরিহার): ${formatBnNumber(
+            mergeResult.updatedExistingCount
+          )} জন`
+        );
+      }
+      if (mergeResult.skippedDuplicateCount > 0) {
+        summaryParts.push(
+          `CSV-এর অভ্যন্তরীণ ডুপ্লিকেট বাদ: ${formatBnNumber(
+            mergeResult.skippedDuplicateCount
+          )}টি`
+        );
+      }
+      if (mergeResult.mergedAreaCode) {
+        summaryParts.push(`এলাকা কোড: ${toBanglaDigits(mergeResult.mergedAreaCode)}`);
+      }
+
       setImportFeedback({
         type: 'success',
-        text: `"${safeCenterName}" (ID: ${centerId}) কেন্দ্রে ${formatBnNumber(
-          voterCountSaved
-        )} জন ভোটারের তথ্য সফলভাবে সংরক্ষিত হয়েছে।`,
+        text: `${summaryParts.join(' · ')}।`,
       });
       setImportLocation((prev) => ({
         ...prev,
@@ -2556,14 +2640,31 @@ export function AdminConsoleView({
               />
 
               <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
-                নিরাপত্তা নিয়ম: CSV ফাইলের &ldquo;ভোট কেন্দ্র&rdquo; কলামটি উপেক্ষা করা হবে এবং ওপরে অ্যাডমিনের নির্বাচিত বা লিখিত ভোটকেন্দ্রের নাম ও ইউনিক centerId প্রতিটি ভোটারের সাথে যুক্ত হবে।
+                নিরাপত্তা নিয়ম: CSV ফাইলের &ldquo;ভোট কেন্দ্র&rdquo; কলামটি উপেক্ষা করা হবে এবং ওপরে অ্যাডমিনের নির্বাচিত বা লিখিত ভোটকেন্দ্রের নাম ও ইউনিক centerId প্রতিটি ভোটারের সাথে যুক্ত হবে। CSV-এর &ldquo;ওয়ার্ড&rdquo; ও &ldquo;ভোটার এলাকা কোড&rdquo; কলাম স্বয়ংক্রিয়ভাবে সংরক্ষিত হবে।
               </p>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer text-xs text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={mergeExistingOnImport}
+                  onChange={(e) => setMergeExistingOnImport(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-400 text-emerald-700 focus:ring-emerald-600"
+                />
+                <span>
+                  <span className="font-semibold text-slate-900">
+                    একই কেন্দ্রে আগে থেকে ভোটার থাকলে পুনরাবৃত্তি পরিহার করে কেবল অতিরিক্ত ভোটার যুক্ত ও মেটাডাটা আপডেট করুন
+                  </span>
+                  <span className="block text-[11px] text-slate-600 mt-0.5">
+                    চালু থাকলে আগের ভোটারদের ভবন/কক্ষ বিন্যাস অপরিবর্তিত রেখে ওয়ার্ড ও ভোটার এলাকা কোড আপডেট হবে এবং কেবল নতুন ভোটার যোগ হবে।
+                  </span>
+                </span>
+              </label>
 
               {importMode === 'csv' ? (
                 <div className="space-y-3 pt-2 border-t border-slate-100">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-slate-700">
-                      ভোটার তালিকা CSV ফাইল নির্বাচন করুন (.csv) *
+                      ভোটার তালিকা CSV ফাইল নির্বাচন করুন (.csv — একসাথে একাধিক ফাইল নেওয়া যাবে) *
                     </span>
                     <button
                       type="button"
@@ -2580,7 +2681,7 @@ export function AdminConsoleView({
                     <div className="text-xs font-semibold text-slate-800">
                       {csvFileName
                         ? `নির্বাচিত ফাইল: ${csvFileName}`
-                        : 'কম্পিউটার বা মোবাইল থেকে CSV ফাইল বেছে নিতে এখানে ক্লিক করুন'}
+                        : 'কম্পিউটার বা মোবাইল থেকে এক বা একাধিক CSV ফাইল বেছে নিতে এখানে ক্লিক করুন'}
                     </div>
                     <div className="text-[11px] text-slate-500">
                       ১৩টি বাংলা কলাম: ভোট কেন্দ্র, লিঙ্গ, ওয়ার্ড, ভোটার ক্রমিক, ভোটার নাম, ভোটার নম্বর, পিতার নাম, মাতার নাম, জন্ম তারিখ, ঠিকানা, পেশা, ভোটার এলাকা, ভোটার এলাকা কোড
@@ -2588,6 +2689,7 @@ export function AdminConsoleView({
                     <input
                       type="file"
                       accept=".csv,text/csv"
+                      multiple
                       onChange={handleCsvFileSelected}
                       className="sr-only"
                     />
@@ -2595,8 +2697,24 @@ export function AdminConsoleView({
 
                   {parsedCsvRows.length > 0 && (
                     <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
-                      <div className="font-semibold text-emerald-950">
-                        মোট {formatBnNumber(parsedCsvRows.length)} জন ভোটার শনাক্ত হয়েছে (আপলোডের জন্য প্রস্তুত)
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-emerald-950">
+                          মোট {formatBnNumber(parsedCsvRows.length)} জন ভোটার শনাক্ত হয়েছে (আপলোডের জন্য প্রস্তুত)
+                        </span>
+                        <span className="text-[11px] font-medium text-emerald-900">
+                          ওয়ার্ডঃ-{' '}
+                          {toBanglaDigits(
+                            parsedCsvRows.map((r) => r.ward).find(Boolean) ||
+                              importLocation.ward ||
+                              '—'
+                          )}{' '}
+                          | ভোটার এলাকা কোডঃ-{' '}
+                          {toBanglaDigits(
+                            mergeUniqueAreaCodes(parsedCsvRows.map((r) => r.voterAreaCode)) ||
+                              importLocation.voterAreaCode ||
+                              '—'
+                          )}
+                        </span>
                       </div>
                       <div className="text-[11px] text-emerald-900 space-y-0.5">
                         {parsedCsvRows.slice(0, 3).map((row, idx) => (
@@ -2643,6 +2761,74 @@ export function AdminConsoleView({
                 </button>
               </div>
             </form>
+          )}
+
+          {!loadingCenters && metadataAudit.totalCenters > 0 && (
+            <div
+              className={`rounded-xl border p-4 space-y-2.5 text-xs ${
+                metadataAudit.missingCodeCenters.length > 0 ||
+                metadataAudit.syncableCenters.length > 0
+                  ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold">
+                    কেন্দ্রের মেটাডাটা যাচাই (ওয়ার্ড ও ভোটার এলাকা কোড):{' '}
+                    {formatBnNumber(metadataAudit.completeCount)} /{' '}
+                    {formatBnNumber(metadataAudit.totalCenters)}টি কেন্দ্র সম্পূর্ণ
+                  </div>
+                  <p className="text-[11px] opacity-85 mt-0.5">
+                    {metadataAudit.missingCodeCenters.length === 0 &&
+                    metadataAudit.syncableCenters.length === 0
+                      ? 'সকল কেন্দ্রের ওয়ার্ড ও ভোটার এলাকা কোড সঠিকভাবে সংরক্ষিত আছে এবং সকল স্লিপ ও আসন বিন্যাসে স্বয়ংক্রিয়ভাবে প্রদর্শিত হচ্ছে।'
+                      : metadataAudit.syncableCenters.length > 0
+                      ? `${formatBnNumber(
+                          metadataAudit.syncableCenters.length
+                        )}টি কেন্দ্রের ভোটার সারিতে পাওয়া ওয়ার্ড/এলাকা কোড কেন্দ্রের মেটাডাটায় সিঙ্ক করার জন্য প্রস্তুত।`
+                      : 'নিচের কেন্দ্রগুলোর ডাটাবেসে এখনো ভোটার এলাকা কোড সংরক্ষিত পাওয়া যায়নি।'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={syncingMetadata}
+                  onClick={handleSyncMissingCenterMetadata}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {syncingMetadata ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  {syncingMetadata ? 'সিঙ্ক হচ্ছে...' : 'মেটাডাটা অটো-সিঙ্ক করুন'}
+                </button>
+              </div>
+
+              {metadataAudit.missingCodeCenters.length > 0 && (
+                <div className="bg-white/80 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-950">
+                  <span className="font-semibold">
+                    এলাকা কোড অনুপস্থিত ({formatBnNumber(metadataAudit.missingCodeCenters.length)}টি কেন্দ্র — অনুগ্রহ করে এই কেন্দ্রগুলোর CSV পুনরায় আপলোড করুন):
+                  </span>{' '}
+                  {metadataAudit.missingCodeCenters
+                    .map((c) => `${c.centerName || c.votingCenter || 'নামহীন কেন্দ্র'} (ওয়ার্ডঃ- ${toBanglaDigits(c.ward) || '—'})`)
+                    .join(' · ')}
+                </div>
+              )}
+
+              {metadataSyncMsg && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-[11px] border ${
+                    metadataSyncMsg.type === 'success'
+                      ? 'bg-emerald-100/80 border-emerald-300 text-emerald-950'
+                      : 'bg-red-100/80 border-red-300 text-red-950'
+                  }`}
+                >
+                  {metadataSyncMsg.text}
+                </div>
+              )}
+            </div>
           )}
 
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">

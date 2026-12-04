@@ -24,6 +24,7 @@ import type {
   PendingUploadRecord,
   PollingCenter,
   UserRequest,
+  VoterRecord,
 } from '../types/schema';
 import {
   buildDeterministicCenterId,
@@ -32,6 +33,10 @@ import {
   sanitizeCsvText,
   type ParsedVoterImportRow,
 } from '../utils/csvVoterParser';
+import {
+  mergeCenterVotersForUpload,
+  parseRtdbVotersSnapshot,
+} from '../utils/rtdbHelpers';
 import {
   parseVoterPdfFiles,
   type ParsedPdfBatchResult,
@@ -445,87 +450,63 @@ export function PdfVoterUploadView({
         loc.centerName
       );
       const nowTimestamp = Date.now();
-      let maleCount = 0;
-      let femaleCount = 0;
-      const votersMap: Record<string, Record<string, unknown>> = {};
-
-      effectiveRows.forEach((row, idx) => {
-        const centerIndex = idx + 1;
-        const rawVoterSerial = sanitizeCsvText(row.voterSerial).slice(0, 40);
-        const serialStr = rawVoterSerial || String(centerIndex);
-        const serialNum = parseSerialInteger(rawVoterSerial, centerIndex);
-        const rowWard = sanitizeCsvText(row.ward).slice(0, 30) || loc.ward;
-        const genderStr = sanitizeCsvText(row.gender).slice(0, 40);
-
-        if (genderStr.includes('মহিলা') || genderStr.toLowerCase().includes('female')) {
-          femaleCount += 1;
-        } else if (
-          genderStr.includes('পুরুষ') ||
-          genderStr.toLowerCase().includes('male')
-        ) {
-          maleCount += 1;
-        }
-
-        const voterDoc: Record<string, unknown> = {
-          centerId,
-          division: loc.division,
-          district: loc.district,
-          upazila: loc.upazila,
-          union: loc.union,
-          ward: rowWard,
-          centerName: loc.centerName,
-          votingCenter: loc.centerName,
-          voterSerial: rawVoterSerial,
-          centerIndex,
-          serialNo: serialStr,
-          serialNumeric: serialNum,
-          name: sanitizeCsvText(row.name).slice(0, 200),
-          voterNo: sanitizeCsvText(row.voterNo).slice(0, 80),
-          fatherName: sanitizeCsvText(row.fatherName).slice(0, 200),
-          motherName: sanitizeCsvText(row.motherName).slice(0, 200),
-          gender: genderStr,
-          dateOfBirth: sanitizeCsvText(row.dateOfBirth).slice(0, 60),
-          address: sanitizeCsvText(row.address).slice(0, 300),
-          occupation: sanitizeCsvText(row.occupation).slice(0, 120),
-          createdAt: nowTimestamp,
-        };
-
-        const rowArea = sanitizeCsvText(row.voterArea).slice(0, 180);
-        if (rowArea) voterDoc.voterArea = rowArea;
-        const rowCode = sanitizeCsvText(row.voterAreaCode).slice(0, 60) || loc.voterAreaCode;
-        if (rowCode) voterDoc.voterAreaCode = rowCode;
-
-        votersMap[`v_${String(centerIndex).padStart(5, '0')}`] = voterDoc;
-      });
-
       let createdAt: unknown = nowTimestamp;
+      let existingCenterAreaCode = '';
+      let existingVoters: VoterRecord[] = [];
       try {
-        const existingCenterSnap = await get(ref(rtdb, `settings/centers/${centerId}`));
+        const [existingCenterSnap, existingVotersSnap] = await Promise.all([
+          get(ref(rtdb, `settings/centers/${centerId}`)),
+          get(ref(rtdb, `voters/${centerId}`)),
+        ]);
         const existingData = existingCenterSnap.val() as Record<string, unknown> | null;
         if (existingData && existingData.createdAt) {
           createdAt = existingData.createdAt;
         }
+        if (existingData && existingData.voterAreaCode) {
+          existingCenterAreaCode = String(existingData.voterAreaCode);
+        }
+        if (existingVotersSnap.exists()) {
+          existingVoters = parseRtdbVotersSnapshot({
+            [centerId]: existingVotersSnap.val(),
+          });
+        }
       } catch {
-        // Proceed with current timestamp if existing metadata cannot be read
+        // Proceed cleanly if existing center/voters cannot be pre-read
       }
 
-      const centerPayload: Record<string, unknown> = {
+      const mergeResult = mergeCenterVotersForUpload({
+        centerId,
         division: loc.division,
         district: loc.district,
         upazila: loc.upazila,
         union: loc.union,
         ward: loc.ward,
         centerName: loc.centerName,
+        formAreaCode: loc.voterAreaCode,
+        existingCenterAreaCode,
+        existingVoters,
+        incomingRows: effectiveRows,
+        mergeWithExisting: existingVoters.length > 0,
+        nowTimestamp,
+      });
+
+      const centerPayload: Record<string, unknown> = {
+        division: loc.division,
+        district: loc.district,
+        upazila: loc.upazila,
+        union: loc.union,
+        ward: mergeResult.resolvedWard || loc.ward,
+        centerName: loc.centerName,
         votingCenter: loc.centerName,
-        totalVoters: effectiveRows.length,
-        maleCount,
-        femaleCount,
+        totalVoters: mergeResult.totalVoters,
+        maleCount: mergeResult.maleCount,
+        femaleCount: mergeResult.femaleCount,
         uploadedByUid: user.uid,
         createdAt,
         updatedAt: nowTimestamp,
       };
-      if (loc.voterAreaCode) {
-        centerPayload.voterAreaCode = loc.voterAreaCode;
+      if (mergeResult.mergedAreaCode) {
+        centerPayload.voterAreaCode = mergeResult.mergedAreaCode;
       }
 
       try {
@@ -536,7 +517,7 @@ export function PdfVoterUploadView({
       }
 
       try {
-        await set(ref(rtdb, `voters/${centerId}`), votersMap);
+        await set(ref(rtdb, `voters/${centerId}`), mergeResult.votersMap);
       } catch (err2) {
         const msg = err2 instanceof Error ? err2.message : String(err2);
         throw new Error(`voters/${centerId} — ${msg}`);
@@ -546,9 +527,18 @@ export function PdfVoterUploadView({
 
       setSubmitFeedback({
         type: 'success',
-        text: `"${loc.centerName}" (ID: ${centerId}) কেন্দ্রে ${formatBnNumber(
-          effectiveRows.length
-        )} জন ভোটারের তথ্য সরাসরি মূল ডাটাবেসে সংরক্ষিত ও সক্রিয় হয়েছে।`,
+        text:
+          existingVoters.length > 0
+            ? `"${loc.centerName}" (ID: ${centerId}) কেন্দ্রে মোট ${formatBnNumber(
+                mergeResult.totalVoters
+              )} জন ভোটার সংরক্ষিত হয়েছে (নতুন যুক্ত: ${formatBnNumber(
+                mergeResult.addedNewCount
+              )} জন, মেটাডাটা আপডেট: ${formatBnNumber(
+                mergeResult.updatedExistingCount
+              )} জন)।`
+            : `"${loc.centerName}" (ID: ${centerId}) কেন্দ্রে ${formatBnNumber(
+                mergeResult.totalVoters
+              )} জন ভোটারের তথ্য সরাসরি মূল ডাটাবেসে সংরক্ষিত ও সক্রিয় হয়েছে।`,
       });
       setSelectedFiles([]);
       setParsedResult(null);

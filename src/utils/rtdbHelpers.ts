@@ -20,10 +20,12 @@ import type {
 } from '../types/schema';
 import {
   buildDeterministicCenterId,
+  parseSerialInteger,
   sanitizeCsvText,
   unwrapExcelFormulaText,
 } from './csvVoterParser';
 import {
+  banglaToEnglishDigits,
   matchesGenderLabel,
   parseSerialNumber,
   sanitizeSymbolName,
@@ -47,6 +49,13 @@ function isVoterObject(val: unknown): val is Record<string, unknown> {
   );
 }
 
+function normalizeRtdbFieldKey(key: string): string {
+  return key
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[\s\-_:./()ঃ]+/g, '');
+}
+
 function pickRtdbText(raw: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const val = raw[key];
@@ -55,7 +64,54 @@ function pickRtdbText(raw: Record<string, unknown>, keys: string[]): string {
       if (cleaned) return cleaned;
     }
   }
+  const normalizedTargets = keys.map(normalizeRtdbFieldKey);
+  const rawEntries = Object.entries(raw);
+  for (const target of normalizedTargets) {
+    for (const [rawKey, val] of rawEntries) {
+      if (val === null || val === undefined) continue;
+      if (normalizeRtdbFieldKey(rawKey) === target) {
+        const cleaned = unwrapExcelFormulaText(sanitizeCsvText(val));
+        if (cleaned) return cleaned;
+      }
+    }
+  }
   return '';
+}
+
+export function normalizeAreaCodeKey(raw?: string | null): string {
+  return banglaToEnglishDigits(unwrapExcelFormulaText(sanitizeCsvText(raw ?? ''))).trim();
+}
+
+export function splitAreaCodeTokens(raw?: string | null): string[] {
+  const cleaned = unwrapExcelFormulaText(sanitizeCsvText(raw ?? ''));
+  if (!cleaned) return [];
+  const parts = cleaned
+    .split(/[,;|/\n]+/)
+    .map((p) => unwrapExcelFormulaText(sanitizeCsvText(p)))
+    .filter(Boolean);
+  const dedup = new Map<string, string>();
+  for (const part of parts) {
+    const k = normalizeAreaCodeKey(part);
+    if (k && !dedup.has(k)) {
+      dedup.set(k, part);
+    }
+  }
+  return Array.from(dedup.values());
+}
+
+export function mergeUniqueAreaCodes(
+  codes: Array<string | null | undefined>
+): string {
+  const dedup = new Map<string, string>();
+  for (const item of codes) {
+    for (const token of splitAreaCodeTokens(item)) {
+      const k = normalizeAreaCodeKey(token);
+      if (k && !dedup.has(k)) {
+        dedup.set(k, token);
+      }
+    }
+  }
+  return Array.from(dedup.values()).join(', ');
 }
 
 function normalizeVoterEntry(
@@ -72,10 +128,12 @@ function normalizeVoterEntry(
     'ward',
     'wardNo',
     'ward_no',
+    'wardNumber',
     'ওয়ার্ড',
     'ওয়ার্ড',
     'ওয়ার্ড নং',
     'ওয়ার্ড নং',
+    'ওয়ার্ড নম্বর',
   ]);
   const centerName = String(raw.centerName ?? raw.votingCenter ?? '').trim();
   const votingCenter = String(raw.votingCenter ?? raw.centerName ?? '').trim();
@@ -110,9 +168,13 @@ function normalizeVoterEntry(
     'areaCode',
     'voter_area_code',
     'area_code',
+    'code',
     'ভোটার এলাকা কোড',
     'ভোটার এলাকার কোড',
+    'ভোটার এলাকা নং',
     'এলাকা কোড',
+    'এলাকার কোড',
+    'কোড',
   ]);
 
   return {
@@ -223,7 +285,15 @@ export function buildCentersList(
           district: String(c.district ?? '').trim(),
           upazila: String(c.upazila ?? '').trim(),
           union: String(c.union ?? '').trim(),
-          ward: pickRtdbText(rawObj, ['ward', 'wardNo', 'ward_no', 'ওয়ার্ড', 'ওয়ার্ড']),
+          ward: pickRtdbText(rawObj, [
+            'ward',
+            'wardNo',
+            'ward_no',
+            'wardNumber',
+            'ওয়ার্ড',
+            'ওয়ার্ড',
+            'ওয়ার্ড নং',
+          ]),
           centerName: String(c.centerName ?? c.votingCenter ?? '').trim(),
           votingCenter: String(c.votingCenter ?? c.centerName ?? '').trim(),
           voterAreaCode: pickRtdbText(rawObj, [
@@ -231,8 +301,11 @@ export function buildCentersList(
             'areaCode',
             'voter_area_code',
             'area_code',
+            'code',
             'ভোটার এলাকা কোড',
+            'ভোটার এলাকার কোড',
             'এলাকা কোড',
+            'কোড',
           ]),
           totalVoters: Number(c.totalVoters ?? 0),
           maleCount: Number(c.maleCount ?? 0),
@@ -253,7 +326,7 @@ export function buildCentersList(
       female: number;
       sample: VoterRecord;
       firstWard: string;
-      firstAreaCode: string;
+      areaCodes: string[];
     }
   >();
 
@@ -268,15 +341,15 @@ export function buildCentersList(
         female: 0,
         sample: v,
         firstWard: v.ward?.trim() || '',
-        firstAreaCode: v.voterAreaCode?.trim() || '',
+        areaCodes: v.voterAreaCode?.trim() ? [v.voterAreaCode.trim()] : [],
       };
       voterCounts.set(cid, entry);
     } else {
       if (!entry.firstWard && v.ward?.trim()) {
         entry.firstWard = v.ward.trim();
       }
-      if (!entry.firstAreaCode && v.voterAreaCode?.trim()) {
-        entry.firstAreaCode = v.voterAreaCode.trim();
+      if (v.voterAreaCode?.trim()) {
+        entry.areaCodes.push(v.voterAreaCode.trim());
       }
     }
     entry.total += 1;
@@ -288,7 +361,8 @@ export function buildCentersList(
   }
 
   voterCounts.forEach(
-    ({ total, male, female, sample, firstWard, firstAreaCode }, cid) => {
+    ({ total, male, female, sample, firstWard, areaCodes }, cid) => {
+      const mergedVoterAreaCode = mergeUniqueAreaCodes(areaCodes);
       const existing = map.get(cid);
       if (existing) {
         existing.totalVoters = total;
@@ -297,9 +371,10 @@ export function buildCentersList(
         if (!existing.ward && firstWard) {
           existing.ward = firstWard;
         }
-        if (!existing.voterAreaCode && firstAreaCode) {
-          existing.voterAreaCode = firstAreaCode;
-        }
+        existing.voterAreaCode = mergeUniqueAreaCodes([
+          existing.voterAreaCode,
+          mergedVoterAreaCode,
+        ]);
       } else {
         map.set(cid, {
           id: cid,
@@ -310,7 +385,7 @@ export function buildCentersList(
           ward: firstWard || sample.ward,
           centerName: sample.centerName || sample.votingCenter || 'ভোট কেন্দ্র',
           votingCenter: sample.votingCenter || sample.centerName || 'ভোট কেন্দ্র',
-          voterAreaCode: firstAreaCode || sample.voterAreaCode || '',
+          voterAreaCode: mergedVoterAreaCode,
           totalVoters: total,
           maleCount: male,
           femaleCount: female,
@@ -394,6 +469,319 @@ export function enrichVotersWithCenters(
   });
 
   return anyChanged ? enriched : voters;
+}
+
+export interface IncomingUploadVoterInput {
+  votingCenter?: unknown;
+  gender?: unknown;
+  ward?: unknown;
+  voterSerial?: unknown;
+  serialNo?: unknown;
+  serialNumeric?: unknown;
+  name?: unknown;
+  voterNo?: unknown;
+  fatherName?: unknown;
+  motherName?: unknown;
+  dateOfBirth?: unknown;
+  address?: unknown;
+  occupation?: unknown;
+  voterArea?: unknown;
+  voterAreaCode?: unknown;
+}
+
+/**
+ * Generates a deterministic deduplication key within a polling center.
+ * Uses normalized Voter No / NID when present, otherwise gender + serial + name.
+ */
+export function buildVoterDedupKey(row: {
+  voterNo?: string;
+  gender?: string;
+  voterSerial?: string;
+  serialNo?: string;
+  name?: string;
+}): string {
+  const cleanVoterNo = banglaToEnglishDigits(
+    unwrapExcelFormulaText(sanitizeCsvText(row.voterNo ?? ''))
+  ).replace(/[^0-9A-Za-z]/g, '');
+
+  if (cleanVoterNo && cleanVoterNo !== '0') {
+    return `nid:${cleanVoterNo.toLowerCase()}`;
+  }
+
+  const gRaw = sanitizeCsvText(row.gender ?? '');
+  const normGender = matchesGenderLabel(gRaw, 'মহিলা')
+    ? 'f'
+    : matchesGenderLabel(gRaw, 'পুরুষ')
+    ? 'm'
+    : gRaw.toLowerCase();
+
+  const rawSerial = banglaToEnglishDigits(
+    unwrapExcelFormulaText(sanitizeCsvText(row.voterSerial ?? row.serialNo ?? ''))
+  )
+    .replace(/\D/g, '')
+    .replace(/^0+(?=\d)/, '');
+
+  const normName = sanitizeCsvText(row.name ?? '').toLowerCase();
+  return `ser:${normGender}|${rawSerial}|${normName}`;
+}
+
+export interface MergeCenterUploadResult {
+  votersMap: Record<string, Record<string, unknown>>;
+  totalVoters: number;
+  maleCount: number;
+  femaleCount: number;
+  mergedAreaCode: string;
+  resolvedWard: string;
+  addedNewCount: number;
+  updatedExistingCount: number;
+  skippedDuplicateCount: number;
+}
+
+/**
+ * Deduplicates incoming CSV/PDF rows against themselves and (when mergeWithExisting is true)
+ * against existing RTDB voters in the same center:
+ * - Updates location/ward/voterAreaCode metadata on matching existing voters while preserving seat plan fields
+ * - Appends only additional non-duplicate voters
+ */
+export function mergeCenterVotersForUpload(params: {
+  centerId: string;
+  division: string;
+  district: string;
+  upazila: string;
+  union: string;
+  ward: string;
+  centerName: string;
+  formAreaCode?: string;
+  existingCenterAreaCode?: string;
+  existingVoters: VoterRecord[];
+  incomingRows: IncomingUploadVoterInput[];
+  mergeWithExisting: boolean;
+  nowTimestamp: number;
+}): MergeCenterUploadResult {
+  const {
+    centerId,
+    division,
+    district,
+    upazila,
+    union,
+    ward,
+    centerName,
+    formAreaCode = '',
+    existingCenterAreaCode = '',
+    existingVoters,
+    incomingRows,
+    mergeWithExisting,
+    nowTimestamp,
+  } = params;
+
+  const cleanStr = (val: unknown, maxLen: number): string =>
+    unwrapExcelFormulaText(sanitizeCsvText(val ?? '')).slice(0, maxLen);
+
+  interface NormalizedMergedDoc {
+    ward: string;
+    voterSerial: string;
+    serialNo: string;
+    serialNumeric: number;
+    name: string;
+    voterNo: string;
+    fatherName: string;
+    motherName: string;
+    gender: string;
+    dateOfBirth: string;
+    address: string;
+    occupation: string;
+    voterArea: string;
+    voterAreaCode: string;
+    buildingName: string;
+    roomNumber: string;
+    createdAt: unknown;
+  }
+
+  const mergedDocs: NormalizedMergedDoc[] = [];
+  const keyToIndex = new Map<string, number>();
+
+  if (mergeWithExisting && existingVoters.length > 0) {
+    existingVoters.forEach((ev, idx) => {
+      const rawSerial = cleanStr(ev.voterSerial || ev.serialNo, 40);
+      const serialNum =
+        typeof ev.serialNumeric === 'number' && ev.serialNumeric > 0
+          ? ev.serialNumeric
+          : parseSerialInteger(rawSerial, idx + 1);
+      const doc: NormalizedMergedDoc = {
+        ward: cleanStr(ev.ward, 30) || ward,
+        voterSerial: rawSerial,
+        serialNo: cleanStr(ev.serialNo || rawSerial || String(idx + 1), 40),
+        serialNumeric: serialNum,
+        name: cleanStr(ev.name, 200),
+        voterNo: cleanStr(ev.voterNo, 80),
+        fatherName: cleanStr(ev.fatherName, 200),
+        motherName: cleanStr(ev.motherName, 200),
+        gender: cleanStr(ev.gender, 40),
+        dateOfBirth: cleanStr(ev.dateOfBirth, 60),
+        address: cleanStr(ev.address, 300),
+        occupation: cleanStr(ev.occupation, 120),
+        voterArea: cleanStr(ev.voterArea, 180),
+        voterAreaCode: cleanStr(ev.voterAreaCode, 60) || formAreaCode,
+        buildingName: cleanStr(ev.buildingName, 150),
+        roomNumber: cleanStr(ev.roomNumber, 60),
+        createdAt: ev.createdAt || nowTimestamp,
+      };
+      const k = buildVoterDedupKey(doc);
+      if (!keyToIndex.has(k)) {
+        keyToIndex.set(k, mergedDocs.length);
+        mergedDocs.push(doc);
+      }
+    });
+  }
+
+  const seenIncomingKeys = new Set<string>();
+  let addedNewCount = 0;
+  let updatedExistingCount = 0;
+  let skippedDuplicateCount = 0;
+
+  incomingRows.forEach((row, idx) => {
+    const rawVoterSerial = cleanStr(row.voterSerial ?? row.serialNo, 40);
+    const serialStr = rawVoterSerial || String(idx + 1);
+    const serialNum =
+      typeof row.serialNumeric === 'number' && Number.isFinite(row.serialNumeric) && row.serialNumeric > 0
+        ? row.serialNumeric
+        : parseSerialInteger(rawVoterSerial, idx + 1);
+
+    const incomingDoc: NormalizedMergedDoc = {
+      ward: cleanStr(row.ward, 30) || ward,
+      voterSerial: rawVoterSerial,
+      serialNo: serialStr,
+      serialNumeric: serialNum,
+      name: cleanStr(row.name, 200),
+      voterNo: cleanStr(row.voterNo, 80),
+      fatherName: cleanStr(row.fatherName, 200),
+      motherName: cleanStr(row.motherName, 200),
+      gender: cleanStr(row.gender, 40),
+      dateOfBirth: cleanStr(row.dateOfBirth, 60),
+      address: cleanStr(row.address, 300),
+      occupation: cleanStr(row.occupation, 120),
+      voterArea: cleanStr(row.voterArea, 180),
+      voterAreaCode: cleanStr(row.voterAreaCode, 60) || formAreaCode,
+      buildingName: '',
+      roomNumber: '',
+      createdAt: nowTimestamp,
+    };
+
+    const k = buildVoterDedupKey(incomingDoc);
+    if (seenIncomingKeys.has(k)) {
+      skippedDuplicateCount += 1;
+      const existingIdx = keyToIndex.get(k);
+      if (existingIdx !== undefined) {
+        const cur = mergedDocs[existingIdx];
+        if (!cur.ward && incomingDoc.ward) cur.ward = incomingDoc.ward;
+        if (!cur.voterAreaCode && incomingDoc.voterAreaCode) {
+          cur.voterAreaCode = incomingDoc.voterAreaCode;
+        }
+        if (!cur.voterArea && incomingDoc.voterArea) cur.voterArea = incomingDoc.voterArea;
+      }
+      return;
+    }
+    seenIncomingKeys.add(k);
+
+    const matchIdx = keyToIndex.get(k);
+    if (matchIdx !== undefined) {
+      updatedExistingCount += 1;
+      const cur = mergedDocs[matchIdx];
+      // Update metadata while preserving existing seat plan (buildingName/roomNumber) & createdAt
+      mergedDocs[matchIdx] = {
+        ...cur,
+        ward: cleanStr(row.ward, 30) || cur.ward || ward,
+        voterSerial: rawVoterSerial || cur.voterSerial,
+        serialNo: rawVoterSerial || cur.serialNo,
+        serialNumeric: rawVoterSerial ? serialNum : cur.serialNumeric,
+        name: incomingDoc.name || cur.name,
+        voterNo: incomingDoc.voterNo || cur.voterNo,
+        fatherName: incomingDoc.fatherName || cur.fatherName,
+        motherName: incomingDoc.motherName || cur.motherName,
+        gender: incomingDoc.gender || cur.gender,
+        dateOfBirth: incomingDoc.dateOfBirth || cur.dateOfBirth,
+        address: incomingDoc.address || cur.address,
+        occupation: incomingDoc.occupation || cur.occupation,
+        voterArea: incomingDoc.voterArea || cur.voterArea,
+        voterAreaCode: cleanStr(row.voterAreaCode, 60) || cur.voterAreaCode || formAreaCode,
+      };
+    } else {
+      addedNewCount += 1;
+      keyToIndex.set(k, mergedDocs.length);
+      mergedDocs.push(incomingDoc);
+    }
+  });
+
+  let maleCount = 0;
+  let femaleCount = 0;
+  const votersMap: Record<string, Record<string, unknown>> = {};
+  const collectedAreaCodes: string[] = [formAreaCode, existingCenterAreaCode];
+  let resolvedWard = ward;
+
+  mergedDocs.forEach((doc, idx) => {
+    const centerIndex = idx + 1;
+    const gLower = doc.gender.toLowerCase();
+    if (
+      gLower.includes('female') ||
+      doc.gender.includes('মহিলা') ||
+      doc.gender.includes('নারী')
+    ) {
+      femaleCount += 1;
+    } else if (gLower.includes('male') || doc.gender.includes('পুরুষ')) {
+      maleCount += 1;
+    }
+
+    if (!resolvedWard && doc.ward) {
+      resolvedWard = doc.ward;
+    }
+    if (doc.voterAreaCode) {
+      collectedAreaCodes.push(doc.voterAreaCode);
+    }
+
+    const voterDoc: Record<string, unknown> = {
+      centerId,
+      division,
+      district,
+      upazila,
+      union,
+      ward: doc.ward || resolvedWard,
+      centerName,
+      votingCenter: centerName,
+      voterSerial: doc.voterSerial,
+      centerIndex,
+      serialNo: doc.serialNo || String(centerIndex),
+      serialNumeric: doc.serialNumeric || centerIndex,
+      name: doc.name,
+      voterNo: doc.voterNo,
+      fatherName: doc.fatherName,
+      motherName: doc.motherName,
+      gender: doc.gender,
+      dateOfBirth: doc.dateOfBirth,
+      address: doc.address,
+      occupation: doc.occupation,
+      createdAt: doc.createdAt ?? nowTimestamp,
+    };
+
+    if (doc.voterArea) voterDoc.voterArea = doc.voterArea;
+    if (doc.voterAreaCode) voterDoc.voterAreaCode = doc.voterAreaCode;
+    if (doc.buildingName) voterDoc.buildingName = doc.buildingName;
+    if (doc.roomNumber) voterDoc.roomNumber = doc.roomNumber;
+
+    const voterKey = `v_${String(centerIndex).padStart(5, '0')}`;
+    votersMap[voterKey] = voterDoc;
+  });
+
+  return {
+    votersMap,
+    totalVoters: mergedDocs.length,
+    maleCount,
+    femaleCount,
+    mergedAreaCode: mergeUniqueAreaCodes(collectedAreaCodes),
+    resolvedWard,
+    addedNewCount,
+    updatedExistingCount,
+    skippedDuplicateCount,
+  };
 }
 
 export function normalizeEmail(email?: string | null): string {

@@ -21,8 +21,10 @@ import {
   toTimestampMillis,
 } from '../utils/slipHelpers';
 import {
+  normalizeAreaCodeKey,
   parseRtdbVotersSnapshot,
   readCachedSeatPlans,
+  splitAreaCodeTokens,
   writeCachedSeatPlans,
 } from '../utils/rtdbHelpers';
 
@@ -58,6 +60,7 @@ export function SeatPlanManager({
   const [editingPlan, setEditingPlan] = useState<SeatPlanRecord | null>(null);
 
   // Modal Form State
+  const [selectedAreaCode, setSelectedAreaCode] = useState('');
   const [selectedCenterId, setSelectedCenterId] = useState(defaultCenterId || '');
   const [buildingName, setBuildingName] = useState('');
   const [roomNumber, setRoomNumber] = useState('');
@@ -112,30 +115,145 @@ export function SeatPlanManager({
     };
   }, [externalSeatPlans]);
 
-  // Sync default center selection when modal opens for a new entry
-  useEffect(() => {
-    if (isModalOpen && !editingPlan) {
-      if (defaultCenterId) {
-        setSelectedCenterId(defaultCenterId);
-      } else if (!selectedCenterId && centers.length > 0) {
-        setSelectedCenterId(centers[0].id);
-      }
-    }
-  }, [isModalOpen, editingPlan, defaultCenterId, centers, selectedCenterId]);
-
   const sortedCenters = useMemo(
     () =>
       [...centers].sort((a, b) =>
         (a.voterAreaCode || a.centerName || a.votingCenter || '').localeCompare(
-          b.voterAreaCode || b.centerName || b.votingCenter || ''
+          b.voterAreaCode || b.centerName || b.votingCenter || '',
+          'bn',
+          { numeric: true }
         )
       ),
     [centers]
   );
 
+  // Aggregate distinct voter area codes across both center metadata and loaded CSV/DB voter rows
+  const { areaCodeOptions, centersMissingCode } = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        normKey: string;
+        code: string;
+        centerIds: Set<string>;
+        centerNames: string[];
+        wards: string[];
+      }
+    >();
+    const centerHasCode = new Set<string>();
+
+    const registerCode = (rawCode: string, center?: PollingCenter) => {
+      const tokens = splitAreaCodeTokens(rawCode);
+      for (const token of tokens) {
+        const normKey = normalizeAreaCodeKey(token);
+        if (!normKey) continue;
+        let entry = map.get(normKey);
+        if (!entry) {
+          entry = {
+            normKey,
+            code: toBanglaDigits(token),
+            centerIds: new Set<string>(),
+            centerNames: [],
+            wards: [],
+          };
+          map.set(normKey, entry);
+        }
+        if (center) {
+          centerHasCode.add(center.id);
+          if (!entry.centerIds.has(center.id)) {
+            entry.centerIds.add(center.id);
+            const title = (center.centerName || center.votingCenter || '').trim();
+            if (title) entry.centerNames.push(title);
+            if (center.ward) entry.wards.push(toBanglaDigits(center.ward));
+          }
+        }
+      }
+    };
+
+    const centerById = new Map<string, PollingCenter>(sortedCenters.map((c) => [c.id, c]));
+
+    for (const c of sortedCenters) {
+      if (c.voterAreaCode) {
+        registerCode(c.voterAreaCode, c);
+      }
+    }
+
+    if (allVoters && allVoters.length > 0) {
+      for (const v of allVoters) {
+        if (!v.voterAreaCode) continue;
+        const center = v.centerId ? centerById.get(v.centerId) : undefined;
+        registerCode(v.voterAreaCode, center);
+      }
+    }
+
+    const options = Array.from(map.values()).sort((a, b) =>
+      a.normKey.localeCompare(b.normKey, 'en', { numeric: true })
+    );
+    const missing = sortedCenters.filter((c) => !centerHasCode.has(c.id));
+    return { areaCodeOptions: options, centersMissingCode: missing };
+  }, [sortedCenters, allVoters]);
+
+  const filteredCentersForAreaCode = useMemo(() => {
+    if (!selectedAreaCode) return sortedCenters;
+    if (selectedAreaCode === '__NO_CODE__') return centersMissingCode;
+    const targetNorm = normalizeAreaCodeKey(selectedAreaCode);
+    const matched = areaCodeOptions.find((opt) => opt.normKey === targetNorm);
+    if (!matched) return sortedCenters;
+    return sortedCenters.filter((c) => matched.centerIds.has(c.id));
+  }, [selectedAreaCode, sortedCenters, centersMissingCode, areaCodeOptions]);
+
+  const selectedCenterObj = useMemo(
+    () => sortedCenters.find((c) => c.id === selectedCenterId) ?? null,
+    [sortedCenters, selectedCenterId]
+  );
+
+  // Sync default center & area code selection when modal opens for a new entry
+  useEffect(() => {
+    if (isModalOpen && !editingPlan) {
+      if (defaultCenterId) {
+        setSelectedCenterId(defaultCenterId);
+        const defCenter = sortedCenters.find((c) => c.id === defaultCenterId);
+        const firstToken = splitAreaCodeTokens(defCenter?.voterAreaCode)[0];
+        if (firstToken) {
+          setSelectedAreaCode(toBanglaDigits(firstToken));
+        } else {
+          const matchedOpt = areaCodeOptions.find((opt) =>
+            opt.centerIds.has(defaultCenterId)
+          );
+          setSelectedAreaCode(matchedOpt ? matchedOpt.code : '__NO_CODE__');
+        }
+      } else if (!selectedAreaCode && areaCodeOptions.length > 0) {
+        const firstOpt = areaCodeOptions[0];
+        setSelectedAreaCode(firstOpt.code);
+        if (firstOpt.centerIds.size === 1) {
+          setSelectedCenterId(Array.from(firstOpt.centerIds)[0]);
+        }
+      } else if (!selectedCenterId && sortedCenters.length > 0) {
+        setSelectedCenterId(sortedCenters[0].id);
+        const firstToken = splitAreaCodeTokens(sortedCenters[0].voterAreaCode)[0];
+        setSelectedAreaCode(firstToken ? toBanglaDigits(firstToken) : '__NO_CODE__');
+      }
+    }
+  }, [
+    isModalOpen,
+    editingPlan,
+    defaultCenterId,
+    sortedCenters,
+    areaCodeOptions,
+    selectedAreaCode,
+    selectedCenterId,
+  ]);
+
   const resetForm = () => {
     setEditingPlan(null);
-    setSelectedCenterId(defaultCenterId || centers[0]?.id || '');
+    const targetCenterId = defaultCenterId || sortedCenters[0]?.id || '';
+    const targetCenter = sortedCenters.find((c) => c.id === targetCenterId);
+    const firstToken = splitAreaCodeTokens(targetCenter?.voterAreaCode)[0];
+    setSelectedAreaCode(
+      firstToken
+        ? toBanglaDigits(firstToken)
+        : areaCodeOptions[0]?.code || (centersMissingCode.length > 0 ? '__NO_CODE__' : '')
+    );
+    setSelectedCenterId(targetCenterId);
     setBuildingName('');
     setRoomNumber('');
     setGender('পুরুষ');
@@ -151,6 +269,14 @@ export function SeatPlanManager({
 
   const handleEditPlan = (plan: SeatPlanRecord) => {
     setEditingPlan(plan);
+    const planToken = splitAreaCodeTokens(plan.voterAreaCode)[0];
+    if (planToken) {
+      setSelectedAreaCode(toBanglaDigits(planToken));
+    } else {
+      const center = sortedCenters.find((c) => c.id === plan.centerId);
+      const centerToken = splitAreaCodeTokens(center?.voterAreaCode)[0];
+      setSelectedAreaCode(centerToken ? toBanglaDigits(centerToken) : '__NO_CODE__');
+    }
     setSelectedCenterId(plan.centerId);
     setBuildingName(plan.buildingName);
     setRoomNumber(plan.roomNumber);
@@ -237,8 +363,23 @@ export function SeatPlanManager({
         });
       }
 
-      // Match voters by area code / center, gender, and serial range
+      const selectedAreaNorm =
+        selectedAreaCode && selectedAreaCode !== '__NO_CODE__'
+          ? normalizeAreaCodeKey(selectedAreaCode)
+          : '';
+
+      // Match voters by center, optional area code, gender, and serial range
       const matchedVoters = centerVoters.filter((v) => {
+        if (v.centerId !== center.id) return false;
+        if (selectedAreaNorm) {
+          const voterTokens = splitAreaCodeTokens(v.voterAreaCode);
+          if (
+            voterTokens.length > 0 &&
+            !voterTokens.some((t) => normalizeAreaCodeKey(t) === selectedAreaNorm)
+          ) {
+            return false;
+          }
+        }
         const sn = v.serialNumeric || parseSerialNumber(v.voterSerial || v.serialNo);
         return (
           sn >= minSerial &&
@@ -260,10 +401,14 @@ export function SeatPlanManager({
       const planId =
         editingPlan?.id || push(ref(rtdb, 'settings/seatPlans')).key || `sp_${Date.now()}`;
       const nowMs = Date.now();
+      const effectiveAreaCode =
+        selectedAreaCode && selectedAreaCode !== '__NO_CODE__'
+          ? selectedAreaCode
+          : center.voterAreaCode || '';
       const planRecord: SeatPlanRecord = {
         id: planId,
         centerId: center.id,
-        voterAreaCode: center.voterAreaCode || '',
+        voterAreaCode: effectiveAreaCode,
         ward: center.ward,
         centerName: center.centerName || center.votingCenter || '',
         buildingName: buildingName.trim(),
@@ -420,8 +565,8 @@ export function SeatPlanManager({
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900">{plan.centerName}</div>
                         <div className="text-[11px] text-slate-500">
-                          কোড: {plan.voterAreaCode ? toBanglaDigits(plan.voterAreaCode) : '—'} ·
-                          ওয়ার্ড: {toBanglaDigits(plan.ward)}
+                          ভোটার এলাকা কোডঃ- {plan.voterAreaCode ? toBanglaDigits(plan.voterAreaCode) : '—'} ·
+                          ওয়ার্ডঃ- {toBanglaDigits(plan.ward)}
                         </div>
                       </td>
                       <td className="py-3 px-3 font-medium text-slate-900">
@@ -504,24 +649,109 @@ export function SeatPlanManager({
             )}
 
             <form onSubmit={handleSaveSeatPlan} className="space-y-4">
-              <div className="relative">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  ভোটার এলাকা কোড নির্বাচন করুন *
-                </label>
-                <select
-                  required
-                  value={selectedCenterId}
-                  onChange={(e) => setSelectedCenterId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-transparent border border-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0B6E5C] focus:border-[#0B6E5C] text-slate-900"
-                >
-                  <option value="">এলাকা কোড নির্বাচন করুন...</option>
-                  {sortedCenters.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      কোড: {c.voterAreaCode ? toBanglaDigits(c.voterAreaCode) : '—'} (ওয়ার্ড:{' '}
-                      {toBanglaDigits(c.ward)}, {c.centerName || c.votingCenter || 'নামহীন কেন্দ্র'})
-                    </option>
-                  ))}
-                </select>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ভোটার এলাকা কোড নির্বাচন করুন *
+                  </label>
+                  <select
+                    required
+                    value={selectedAreaCode}
+                    onChange={(e) => {
+                      const nextCode = e.target.value;
+                      setSelectedAreaCode(nextCode);
+                      if (!nextCode) {
+                        setSelectedCenterId('');
+                        return;
+                      }
+                      if (nextCode === '__NO_CODE__') {
+                        setSelectedCenterId(centersMissingCode[0]?.id || '');
+                        return;
+                      }
+                      const nextNorm = normalizeAreaCodeKey(nextCode);
+                      const opt = areaCodeOptions.find((o) => o.normKey === nextNorm);
+                      if (opt && opt.centerIds.size === 1) {
+                        setSelectedCenterId(Array.from(opt.centerIds)[0]);
+                      } else if (
+                        opt &&
+                        (!selectedCenterId || !opt.centerIds.has(selectedCenterId))
+                      ) {
+                        setSelectedCenterId(Array.from(opt.centerIds)[0] || '');
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 text-sm bg-white/80 border border-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0B6E5C] focus:border-[#0B6E5C] text-slate-900"
+                  >
+                    <option value="">এলাকা কোড নির্বাচন করুন...</option>
+                    {areaCodeOptions.map((opt) => (
+                      <option key={opt.normKey} value={opt.code}>
+                        {opt.code} —{' '}
+                        {opt.centerNames.length === 1
+                          ? `${opt.centerNames[0]} (ওয়ার্ড: ${opt.wards[0] || '—'})`
+                          : `${formatBnNumber(opt.centerIds.size)}টি কেন্দ্র`}
+                      </option>
+                    ))}
+                    {centersMissingCode.length > 0 && (
+                      <option value="__NO_CODE__">
+                        কোডবিহীন কেন্দ্র ({formatBnNumber(centersMissingCode.length)}টি — মেটাডাটায় কোড নেই)
+                      </option>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ভোটকেন্দ্র নির্বাচন করুন *
+                  </label>
+                  <select
+                    required
+                    value={selectedCenterId}
+                    onChange={(e) => {
+                      const nextCenterId = e.target.value;
+                      setSelectedCenterId(nextCenterId);
+                      if (!selectedAreaCode && nextCenterId) {
+                        const c = sortedCenters.find((item) => item.id === nextCenterId);
+                        const tok = splitAreaCodeTokens(c?.voterAreaCode)[0];
+                        if (tok) setSelectedAreaCode(toBanglaDigits(tok));
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 text-sm bg-white/80 border border-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0B6E5C] focus:border-[#0B6E5C] text-slate-900"
+                  >
+                    <option value="">ভোটকেন্দ্র নির্বাচন করুন...</option>
+                    {filteredCentersForAreaCode.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.centerName || c.votingCenter || 'নামহীন কেন্দ্র'} (ওয়ার্ডঃ-{' '}
+                        {toBanglaDigits(c.ward) || '—'}
+                        {c.voterAreaCode
+                          ? ` | কোডঃ- ${toBanglaDigits(c.voterAreaCode)}`
+                          : ''}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedCenterObj && (
+                  <div className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                    ওয়ার্ডঃ- {toBanglaDigits(selectedCenterObj.ward) || '—'} | ভোটার এলাকা কোডঃ-{' '}
+                    {selectedAreaCode && selectedAreaCode !== '__NO_CODE__'
+                      ? selectedAreaCode
+                      : selectedCenterObj.voterAreaCode
+                      ? toBanglaDigits(selectedCenterObj.voterAreaCode)
+                      : 'সংরক্ষিত নেই'}
+                  </div>
+                )}
+
+                {centersMissingCode.length > 0 && (
+                  <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    দ্রষ্টব্য: {formatBnNumber(centersMissingCode.length)}টি কেন্দ্রের মেটাডাটায় এখনো ভোটার এলাকা কোড সংরক্ষিত নেই (
+                    {centersMissingCode
+                      .slice(0, 2)
+                      .map((c) => c.centerName || c.votingCenter || 'নামহীন কেন্দ্র')
+                      .join(', ')}
+                    {centersMissingCode.length > 2 ? ' ইত্যাদি' : ''}
+                    )। উক্ত কেন্দ্রের CSV পুনরায় আপলোড করলে এলাকা কোড স্বয়ংক্রিয়ভাবে যুক্ত হবে।
+                  </div>
+                )}
               </div>
 
               <div>
